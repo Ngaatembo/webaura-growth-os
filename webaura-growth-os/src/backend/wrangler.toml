@@ -1,0 +1,21 @@
+name = "webaura-backend"
+main = "src/index.ts"
+compatibility_date = "2024-01-01"
+
+[env.production]
+vars = { ENVIRONMENT = "production" }
+
+[env.staging]
+vars = { ENVIRONMENT = "staging" }
+
+[[kv_namespaces]]
+binding = "WEBAURA_KV"
+id = "your-kv-namespace-id"
+
+[[d1_databases]]
+binding = "WEBAURA_DB"
+database_id = "your-database-id"
+database_name = "webaura"
+
+[ai]
+binding = "AI"
