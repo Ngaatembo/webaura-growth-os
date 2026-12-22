@@ -54,11 +54,6 @@ const getPlatformIcon = (platform: string) => {
   return Icon || FileText;
 };
 
-function PlatformIcon({ platform, className }: { platform: string; className?: string }) {
-  const Icon = getPlatformIcon(platform);
-  return <span className={className}><Icon /></span>;
-}
-
 export function ContentPage() {
   const queryClient = useQueryClient();
   const [activeView, setActiveView] = useState<'list' | 'calendar'>('list');
@@ -337,7 +332,7 @@ export function ContentPage() {
                       </td>
                       <td>
                         <div className="flex items-center gap-2">
-                          <PlatformIcon platform={item.platform} className="text-gray-400" />
+                          <getPlatformIcon(item.platform) className="text-gray-400" />
                           <span className="text-sm text-gray-600 capitalize">{item.platform}</span>
                         </div>
                       </td>
