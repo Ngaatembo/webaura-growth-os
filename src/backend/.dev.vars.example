@@ -1,0 +1,19 @@
+# Copy to .dev.vars (ignored by git) and fill in. In Cloudflare, set each one with
+# `wrangler secret put NAME --env <staging|production>`.
+
+# 32+ random characters: openssl rand -base64 48
+JWT_SECRET=
+# Exactly 32 random bytes, base64: openssl rand -base64 32
+TOKEN_ENCRYPTION_KEY=
+
+# At least one is needed to draft. Both are needed for independent review.
+GROQ_API_KEY=
+OPENROUTER_API_KEY=
+
+# WhatsApp Cloud API. Sending stays off until all of these are set.
+WHATSAPP_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_APP_SECRET=
+WHATSAPP_VERIFY_TOKEN=
+# The one workspace (tenants.id) allowed to use the number above.
+WHATSAPP_TENANT_ID=

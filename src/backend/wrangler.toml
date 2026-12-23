@@ -1,5 +1,7 @@
-# D1 and Queue bindings below carry no account-specific ids for local/staging.
-# Named environments do not inherit bindings or vars, so each one repeats them.
+# Local development uses the top level. Staging and production are named
+# environments, which inherit no bindings or vars, so each one repeats them.
+#
+# Never put credentials here. Secrets: see .dev.vars.example and docs/deployment.md.
 name = "webaura-backend"
 main = "src/index.ts"
 compatibility_date = "2026-08-01"
@@ -9,6 +11,12 @@ ENVIRONMENT = "development"
 APP_URL = "http://localhost:5173"
 SYSTEM_MONTHLY_AI_BUDGET_USD = "20"
 DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD = "5"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
 
 [[d1_databases]]
 binding = "WEBAURA_DB"
@@ -22,5 +30,75 @@ queue = "webaura-jobs-local"
 
 [[queues.consumers]]
 queue = "webaura-jobs-local"
-max_batch_size = 5
+max_batch_size = 1
+max_retries = 5
+
+# ---------------------------------------------------------------- staging
+# The D1 id is left out on purpose: the database does not exist yet, and Wrangler
+# creates it on the first authorised deploy.
+[env.staging]
+name = "webaura-backend-staging"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+# Only needed if the UI is hosted on another origin. Blank means same origin.
+APP_URL = ""
+SYSTEM_MONTHLY_AI_BUDGET_USD = "5"
+DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD = "2"
+
+[env.staging.triggers]
+crons = ["*/5 * * * *"]
+
+[env.staging.assets]
+directory = "../frontend/dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/health"]
+
+[[env.staging.d1_databases]]
+binding = "WEBAURA_DB"
+database_name = "webaura-growth-staging"
+migrations_dir = "migrations"
+
+[[env.staging.queues.producers]]
+binding = "JOBS"
+queue = "webaura-jobs-staging"
+
+[[env.staging.queues.consumers]]
+queue = "webaura-jobs-staging"
+max_batch_size = 1
+max_retries = 5
+
+# ------------------------------------------------------------- production
+[env.production]
+name = "webaura-backend"
+
+[env.production.vars]
+ENVIRONMENT = "production"
+# Only needed if the UI is hosted on another origin. Blank means same origin.
+APP_URL = ""
+SYSTEM_MONTHLY_AI_BUDGET_USD = "20"
+DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD = "5"
+
+[env.production.triggers]
+crons = ["*/5 * * * *"]
+
+[env.production.assets]
+directory = "../frontend/dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/health"]
+
+# The existing live database, id as reported by Cloudflare.
+[[env.production.d1_databases]]
+binding = "WEBAURA_DB"
+database_name = "webaura-growth"
+database_id = "d70ce8aa-d2af-4581-8097-49d80f130ede"
+migrations_dir = "migrations"
+
+[[env.production.queues.producers]]
+binding = "JOBS"
+queue = "webaura-jobs"
+
+[[env.production.queues.consumers]]
+queue = "webaura-jobs"
+max_batch_size = 1
 max_retries = 5
