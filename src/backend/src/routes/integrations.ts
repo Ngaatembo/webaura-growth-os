@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { getSupabaseClient } from '../lib/supabase';
 import { encodeBase64, decodeBase64 } from '../lib/base64';
 import { encryptToken } from '../lib/token-crypto';
 import type { AppEnv } from '../lib/types';
@@ -383,36 +382,8 @@ integrationRoutes.get('/oauth/:provider/callback', async (c) => {
       return c.redirect(`${c.env.APP_URL}/integrations?error=token_exchange_failed`);
     }
 
-    // Save connected account
-    const supabase = getSupabaseClient(c.env);
-
-    const encryptedAccessToken = encodeBase64(tokenResponse.accessToken);
-    const encryptedRefreshToken = tokenResponse.refreshToken
-      ? encodeBase64(tokenResponse.refreshToken)
-      : null;
-
-    await supabase
-      .from('connected_accounts')
-      .insert({
-        tenant_id: tenantId,
-        integration_id: integrationId,
-        provider,
-        account_id: tokenResponse.accountId,
-        account_name: tokenResponse.accountName,
-        account_email: tokenResponse.accountEmail,
-        access_token: encryptedAccessToken,
-        refresh_token: encryptedRefreshToken,
-        expires_at: tokenResponse.expiresAt,
-        scopes: tokenResponse.scopes,
-      });
-
-    // Update integration status
-    await supabase
-      .from('integrations')
-      .update({ status: 'connected', last_sync_at: new Date().toISOString() })
-      .eq('id', integrationId);
-
-    return c.redirect(`${c.env.APP_URL}/integrations?success=true`);
+    // No real per-provider token exchange exists yet, so nothing is stored.
+    return c.redirect(`${c.env.APP_URL}/integrations?error=not_implemented`);
   } catch (err) {
     return c.redirect(`${c.env.APP_URL}/integrations?error=callback_failed`);
   }
