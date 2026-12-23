@@ -14,7 +14,7 @@ One task per branch, started from `claude/d1-foundation` or whatever it was merg
 ## 1. Contacts on the prospect page
 
 - **Edit:** `src/frontend/src/pages/ProspectsPage.tsx`. **Create:** `src/frontend/src/components/ContactList.tsx`.
-- **Behaviour:** open a prospect and list, add and edit its contacts; record WhatsApp consent with a source; mark "do not contact". Clearing that mark is only shown to owner, admin, manager and approver.
+- **Behaviour:** open a prospect and list, add and edit its contacts; record WhatsApp and email consent, each with a source; mark "do not contact". Clearing that mark is only shown to owner, admin, manager and approver.
 - **Contracts:** `POST /prospects/contacts`, `PATCH /prospects/contacts/:id`, `POST /prospects/contacts/:id/consent` as in `docs/api-reference.md`. Phones need a country code; show the API's error text.
 - **Tests:** build passes; screenshots of add, edit and consent against a local backend.
 - **Do not touch:** the backend, `OutreachPage.tsx`, `lib/api.ts`.
@@ -53,4 +53,4 @@ One task per branch, started from `claude/d1-foundation` or whatever it was merg
 
 ## Kept by the lead
 
-OAuth connections, the email channel, content publishing, and everything in the rules' "never edit" list: they decide what may leave the system.
+OAuth connections, message channels, follow-up sequences, content publishing, and everything in the rules' "never edit" list: they decide what may leave the system.

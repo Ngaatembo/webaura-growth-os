@@ -9,7 +9,7 @@ browser ──> Worker ──> D1
             Queue (webaura-jobs)     Cron, every 5 min ──> sweeper
               │
               ├─> Groq / OpenRouter
-              └─> WhatsApp Cloud API ──signed webhook──> Worker
+              └─> WhatsApp Cloud API, Resend ──signed webhook──> Worker
 ```
 
 No KV, R2 or Workflows binding exists because nothing needs one yet. Add R2 with the first uploaded asset.
@@ -55,9 +55,13 @@ The database enforces the order and logs every step:
 | EXECUTED | An id from the provider |
 | CONFIRMED | The provider itself reporting delivery |
 
-**Verification.** `checks.ts` covers required fields, phone format, consent, opt-out, duplicates, length, placeholders, and that every number and link appears in the supplied facts. Nobody can overrule a failed check. Then a model from a *different family* than the author judges meaning. It sees the facts and the message, not who wrote it or why. No clean pass means a person decides and leaves a note.
+**Verification.** `checks.ts` covers required fields, a current phone number or email address, consent for that channel, the approved sender, opt-out, duplicates, length, placeholders, and that every number and link appears in the supplied facts. Nobody can overrule a failed check. Then a model from a *different family* than the author judges meaning. It sees the facts and the message, not who wrote it or why. No clean pass means a person decides and leaves a note.
 
-**Sending.** A worker claims the operation before calling the provider, and all checks run again. If the outcome is unclear, the operation goes to a person and is never resent automatically. WhatsApp echoes the operation id in its receipts, so a lost response can still be settled.
+**Sending.** A worker claims the operation before calling the provider, and all checks run again. If the outcome is unclear, the operation goes to a person and is never resent automatically. Both providers echo the operation id in their receipts, so a lost response can still be settled. Resend also gets it as an idempotency key, so even a person's second try within 24 hours cannot send twice.
+
+**Two channels, one person.** Consent is per channel and belongs to the address: a new address needs new consent. Opting out covers both channels and every contact that shares the number or email. It happens through STOP on WhatsApp, the unsubscribe link, or a spam complaint. A dead email address ends email consent only. A message on either channel counts for the three-day pause.
+
+**Why Resend and not Cloudflare.** Cloudflare Email Service supports transactional email only. Resend allows outreach, but only to people who opted in: no cold email and no bought lists.
 
 ## Agents
 

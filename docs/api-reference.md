@@ -48,8 +48,8 @@ Managers and approvers cannot approve an operation they requested or edited.
 |---|---|
 | `GET`, `POST /prospects`, `GET`, `PATCH`, `DELETE /prospects/:id` | `search`, `status` |
 | `GET /prospects/pipeline/summary` | |
-| `GET`, `POST /prospects/contacts`, `PATCH /prospects/contacts/:id` | Phones in international format. A new number clears consent |
-| `POST /prospects/contacts/:id/consent` | `whatsappOptIn, source, doNotContact` |
+| `GET`, `POST /prospects/contacts`, `PATCH /prospects/contacts/:id` | Phones in international format. A new number or email clears consent for it |
+| `POST /prospects/contacts/:id/consent` | `whatsappOptIn, emailOptIn, source, doNotContact` |
 | `GET`, `POST /prospects/conversations`, `GET /prospects/conversations/:id` | |
 | `POST /prospects/messages` | Logs a message; sends nothing |
 
@@ -69,11 +69,11 @@ Managers and approvers cannot approve an operation they requested or edited.
 
 | Route | Body |
 |---|---|
-| `POST /outreach/drafts` | `contactId, goal`. Answers `202` with a run |
+| `POST /outreach/drafts` | `contactId, goal, channel?` (`whatsapp` or `email`). Answers `202` with a run |
 | `GET /operations`, `GET /operations/:id` | Filters: `status`, `run_id`, `contact_id` |
 | `POST /operations/:id/approve` | `payloadHash` of the version you read |
 | `POST /operations/:id/reject` | `reason?` |
-| `POST /operations/:id/revise` | `text`. Checks start again |
+| `POST /operations/:id/revise` | `text, subject?`. Checks start again |
 | `POST /operations/:id/recheck` | |
 | `POST /operations/:id/resolve` | `note`. Accepts a message only the AI reviewer doubted |
 
@@ -81,4 +81,6 @@ Managers and approvers cannot approve an operation they requested or edited.
 
 `/integrations`, `/integrations/:id`, `/integrations/accounts`. Tokens are encrypted and never returned. `/integrations/oauth/*` and `/integrations/:id/sync` answer `501`.
 
-`GET`, `POST /webhooks/whatsapp` are for Meta. Posts need a valid `X-Hub-Signature-256`.
+`GET`, `POST /webhooks/whatsapp` are for Meta. Posts need a valid `X-Hub-Signature-256`. `POST /webhooks/resend` needs valid `svix-*` headers.
+
+`GET /unsubscribe/:id` shows a page and changes nothing; `POST` opts the recipient out. Both are public.

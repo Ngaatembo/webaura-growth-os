@@ -8,9 +8,9 @@ One platform that runs AI-assisted sales and marketing for several businesses. E
 - Prospects, contacts with recorded consent, conversations
 - Content drafts, approval and calendar
 - 12 AI agents that answer in structured JSON, run in the background and stay inside a budget
-- **WhatsApp outreach, end to end**: an agent drafts, code and a second AI model check, a person approves, it is sent once, and WhatsApp's own receipt confirms delivery
+- **WhatsApp and email outreach, end to end**: an agent drafts, code and a second AI model check, a person approves, it is sent once, and the provider's own receipt confirms delivery. Tested against stand-ins; not yet run against Meta or Resend
 
-Not built yet: publishing to social networks, advertising, email, prospect discovery, connecting accounts through OAuth, billing. The API answers `501` or leaves them out rather than pretending.
+Not built yet: publishing to social networks, advertising, prospect discovery, connecting accounts through OAuth, billing. The API answers `501` or leaves them out rather than pretending.
 
 ## Layout
 
