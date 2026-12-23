@@ -116,6 +116,84 @@ prospectRoutes.post('/contacts', zValidator('json', createContactSchema), async 
   return c.json({ contact: await db.prepare('SELECT * FROM contacts WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first() }, 201);
 });
 
+// Conversations and messages (D1). Registered before /:id.
+prospectRoutes.get('/conversations', async (c) => {
+  const tenantId = c.get('jwtPayload')?.tenant_id;
+  if (!tenantId) {
+    return c.json({ error: 'No tenant context' }, 400);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const prospectId = c.req.query('prospect_id');
+  const sql = 'SELECT cv.*, p.name AS prospect_name, p.company AS prospect_company, ct.first_name AS contact_first_name, ct.last_name AS contact_last_name FROM conversations cv LEFT JOIN prospects p ON p.id = cv.prospect_id AND p.tenant_id = cv.tenant_id LEFT JOIN contacts ct ON ct.id = cv.contact_id AND ct.tenant_id = cv.tenant_id WHERE cv.tenant_id = ?';
+  const rows = prospectId
+    ? await db.prepare(sql + ' AND cv.prospect_id = ? ORDER BY cv.updated_at DESC').bind(tenantId, prospectId).all()
+    : await db.prepare(sql + ' ORDER BY cv.updated_at DESC').bind(tenantId).all();
+  return c.json({ conversations: rows.results || [] });
+});
+
+prospectRoutes.post('/conversations', zValidator('json', createConversationSchema), async (c) => {
+  const tenantId = c.get('jwtPayload')?.tenant_id;
+  if (!tenantId) {
+    return c.json({ error: 'No tenant context' }, 400);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const data = c.req.valid('json');
+  const id = crypto.randomUUID();
+  await db
+    .prepare('INSERT INTO conversations (id, tenant_id, prospect_id, contact_id, channel, subject) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, tenantId, data.prospectId ?? null, data.contactId ?? null, data.channel, data.subject ?? null)
+    .run();
+  return c.json({ conversation: await db.prepare('SELECT * FROM conversations WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first() }, 201);
+});
+
+prospectRoutes.get('/conversations/:id', async (c) => {
+  const tenantId = c.get('jwtPayload')?.tenant_id;
+  if (!tenantId) {
+    return c.json({ error: 'No tenant context' }, 400);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const id = c.req.param('id');
+  const conversation = await db.prepare('SELECT * FROM conversations WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first();
+  if (!conversation) {
+    return c.json({ error: 'Conversation not found' }, 404);
+  }
+  const messages = await db.prepare('SELECT * FROM messages WHERE conversation_id = ? AND tenant_id = ? ORDER BY created_at ASC').bind(id, tenantId).all();
+  return c.json({ conversation: { ...conversation, messages: messages.results || [] } });
+});
+
+prospectRoutes.post('/messages', zValidator('json', createMessageSchema), async (c) => {
+  const tenantId = c.get('jwtPayload')?.tenant_id;
+  if (!tenantId) {
+    return c.json({ error: 'No tenant context' }, 400);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const data = c.req.valid('json');
+  const conversation = await db.prepare('SELECT id FROM conversations WHERE id = ? AND tenant_id = ?').bind(data.conversationId, tenantId).first();
+  if (!conversation) {
+    return c.json({ error: 'Conversation not found' }, 404);
+  }
+  const id = crypto.randomUUID();
+  await db.batch([
+    db
+      .prepare('INSERT INTO messages (id, tenant_id, conversation_id, type, direction, content, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, tenantId, data.conversationId, data.type, data.direction, data.content, data.metadata ? JSON.stringify(data.metadata) : null),
+    db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?').bind(data.conversationId, tenantId),
+  ]);
+  return c.json({ message: await db.prepare('SELECT * FROM messages WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first() }, 201);
+});
+
 // Get prospect (D1)
 prospectRoutes.get('/:id', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
