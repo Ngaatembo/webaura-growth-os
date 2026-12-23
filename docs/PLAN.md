@@ -1,6 +1,19 @@
 # WebAura Growth OS - working plan
 
-Date: 2026-12-22
+Date: 2026-12-22, status updated 2026-12-23
+
+## Status
+
+Decided: D1, one deployment, each product a tenant, Groq with OpenRouter. Where the text below disagrees, this list is right.
+
+- [x] Phase 0: runs locally without Docker
+- [x] Phase 1: one data layer. D1 only; the old `TenantStore` was replaced because its raw `where` text could escape the tenant with an `OR`
+- [x] Phase 2: agent runtime, tested against stand-ins for Groq and OpenRouter. Not yet run with the real keys. Web research tools are not wired up
+- [x] Phase 3: WhatsApp outreach with checks, approval and delivery receipts, tested against a stand-in for WhatsApp. Not yet run against Meta. Owner alerts are not built
+- [ ] Email as the second channel, through the same checks and approval
+- [ ] Prospect discovery with sources
+- [ ] Phase 4: KwikQuote pilot
+- [ ] Phase 5: production, see `deployment.md`
 
 ## What this is
 

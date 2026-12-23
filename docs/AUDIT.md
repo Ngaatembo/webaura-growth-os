@@ -1,5 +1,14 @@
 # WebAura Growth OS - audit
 
+> **Corrections, 2026-12-23.** Checked against the code and the live Cloudflare account. The text below is the original.
+>
+> - The production D1 database `webaura-growth` exists and holds real accounts. It is not empty or missing.
+> - No Supabase route could work: they wrote camelCase names into snake_case columns.
+> - The backend did not install, compile or pass tests, and the frontend rendered a blank page because `AuthProvider` was never mounted.
+> - The old `d1.ts` was not safe: a raw `where` containing `OR` reached other tenants.
+> - OAuth could attach an account to another tenant, and stored invented tokens as if they were real.
+> - Whether `OPENROUTER_API_KEY` is set differs between this file and `PLAN.md`. Check it on the machine that has it.
+
 Date: 2026-12-22. Repository: `C:\Users\Kamuriwo\Downloads\webaura-growth-os`.
 
 ## Inventory
