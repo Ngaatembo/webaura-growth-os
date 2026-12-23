@@ -59,6 +59,8 @@ export function AgentsPage() {
   const { data: runsData } = useQuery({
     queryKey: ['agent-runs'],
     queryFn: () => apiClient.get<{ runs: AgentRun[] }>('/agents/runs'),
+    // Runs finish in the background.
+    refetchInterval: (query) => (query.state.data?.runs.some((run) => run.status === 'pending' || run.status === 'running') ? 3000 : false),
   });
 
   const { data: modelsData } = useQuery({
@@ -67,12 +69,13 @@ export function AgentsPage() {
   });
 
   const runAgentMutation = useMutation({
-    mutationFn: ({ agentId, input }: { agentId: string; input: string }) =>
+    mutationFn: async ({ agentId, input }: { agentId: string; input: string }) =>
       apiClient.post('/agents/run', { agentId, input: JSON.parse(input) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] });
       setShowRunModal(false);
       setRunInput('{}');
+      setActiveTab('runs');
     },
   });
 
@@ -100,7 +103,9 @@ export function AgentsPage() {
     if (schema.properties) {
       for (const [key, value] of Object.entries(schema.properties)) {
         const prop = value as any;
-        if (prop.type === 'string') {
+        if (prop.enum) {
+          example[key] = prop.enum[0];
+        } else if (prop.type === 'string') {
           example[key] = prop.example || `Enter ${key}...`;
         } else if (prop.type === 'number') {
           example[key] = prop.example || 0;

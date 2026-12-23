@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../lib/api';
-import { Link2, Plus, Trash2, CheckCircle, XCircle, AlertCircle, Loader2, RefreshCw, X } from 'lucide-react';
+import { Link2, Plus, Trash2, CheckCircle, XCircle, AlertCircle, Loader2, X } from 'lucide-react';
 
 interface Integration {
   id: string;
@@ -76,13 +76,6 @@ export function IntegrationsPage() {
 
   const deleteIntegrationMutation = useMutation({
     mutationFn: (id: string) => apiClient.delete(`/integrations/${id}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['integrations'] });
-    },
-  });
-
-  const syncIntegrationMutation = useMutation({
-    mutationFn: (id: string) => apiClient.post(`/integrations/${id}/sync`, {}),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['integrations'] });
     },
@@ -179,21 +172,7 @@ export function IntegrationsPage() {
                   )}
                 </div>
               </div>
-              <div className="card-footer flex items-center justify-between">
-                <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => syncIntegrationMutation.mutate(integration.id)}
-                  disabled={syncIntegrationMutation.isPending}
-                >
-                  {syncIntegrationMutation.isPending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <>
-                      <RefreshCw className="w-4 h-4 mr-2" />
-                      Sync
-                    </>
-                  )}
-                </button>
+              <div className="card-footer flex items-center justify-end">
                 <button
                   className="btn btn-ghost btn-sm text-danger"
                   onClick={() => {

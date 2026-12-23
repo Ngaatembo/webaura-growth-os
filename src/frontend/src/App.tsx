@@ -9,6 +9,7 @@ import { IntegrationsPage } from './pages/IntegrationsPage';
 import { ProspectsPage } from './pages/ProspectsPage';
 import { ContentPage } from './pages/ContentPage';
 import { AgentsPage } from './pages/AgentsPage';
+import { OutreachPage } from './pages/OutreachPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -64,6 +65,7 @@ export function App() {
         <Route path="tenant" element={<TenantPage />} />
         <Route path="integrations" element={<IntegrationsPage />} />
         <Route path="prospects" element={<ProspectsPage />} />
+        <Route path="outreach" element={<OutreachPage />} />
         <Route path="content" element={<ContentPage />} />
         <Route path="agents" element={<AgentsPage />} />
         <Route path="settings" element={<SettingsPage />} />

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../lib/api';
-import { FileText, Plus, Calendar, Filter, Edit, Trash2, CheckCircle, Clock, Send, Loader2, X } from 'lucide-react';
+import { FileText, Plus, Calendar, Filter, Edit, Trash2, CheckCircle, Clock, Loader2, X } from 'lucide-react';
 
 interface ContentItem {
   id: string;
@@ -59,6 +59,9 @@ function PlatformIcon({ platform, className }: { platform: string; className?: s
   return <span className={className}><Icon /></span>;
 }
 
+// Value for <input type="datetime-local">, which has no time zone of its own.
+const toLocalInput = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+
 export function ContentPage() {
   const queryClient = useQueryClient();
   const [activeView, setActiveView] = useState<'list' | 'calendar'>('list');
@@ -71,7 +74,6 @@ export function ContentPage() {
     content: string;
     contentType: ContentItem['content_type'];
     platform: string;
-    status: ContentItem['status'];
     scheduledAt: string;
     campaignId: string;
   }>({
@@ -79,7 +81,6 @@ export function ContentPage() {
     content: '',
     contentType: 'post',
     platform: '',
-    status: 'draft',
     scheduledAt: '',
     campaignId: '',
   });
@@ -141,7 +142,6 @@ export function ContentPage() {
       content: '',
       contentType: 'post',
       platform: '',
-      status: 'draft',
       scheduledAt: '',
       campaignId: '',
     });
@@ -149,7 +149,7 @@ export function ContentPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const data = { ...formData };
+    const data = { ...formData, scheduledAt: formData.scheduledAt ? new Date(formData.scheduledAt).toISOString() : '' };
 
     if (editingItem) {
       updateContentMutation.mutate({ id: editingItem.id, data });
@@ -165,8 +165,7 @@ export function ContentPage() {
       content: item.content || '',
       contentType: item.content_type,
       platform: item.platform,
-      status: item.status,
-      scheduledAt: item.scheduled_at ? item.scheduled_at.slice(0, 16) : '',
+      scheduledAt: item.scheduled_at ? toLocalInput(new Date(item.scheduled_at)) : '',
       campaignId: item.campaign?.id || '',
     });
     setShowModal(true);
@@ -372,23 +371,12 @@ export function ContentPage() {
                             <button
                               className="btn btn-ghost btn-sm"
                               onClick={() => {
-                                const date = prompt('Schedule for (ISO format):', new Date(Date.now() + 86400000).toISOString().slice(0, 16));
-                                if (date) scheduleContentMutation.mutate({ id: item.id, scheduledAt: date });
+                                const date = prompt('Schedule for (your local time):', toLocalInput(new Date(Date.now() + 86400000)));
+                                if (date && !Number.isNaN(Date.parse(date))) scheduleContentMutation.mutate({ id: item.id, scheduledAt: new Date(date).toISOString() });
                               }}
                               title="Schedule"
                             >
                               <Clock className="w-4 h-4" />
-                            </button>
-                          )}
-                          {item.status === 'scheduled' && (
-                            <button
-                              className="btn btn-ghost btn-sm text-primary"
-                              onClick={() => {
-                                // Publish now
-                              }}
-                              title="Publish now"
-                            >
-                              <Send className="w-4 h-4" />
                             </button>
                           )}
                           <button
@@ -515,21 +503,6 @@ export function ContentPage() {
                 />
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="status" className="label">Status</label>
-                  <select
-                    id="status"
-                    name="status"
-                    value={formData.status}
-                    onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
-                    className="select"
-                  >
-                    <option value="draft">Draft</option>
-                    <option value="approved">Approved</option>
-                    <option value="published">Published</option>
-                    <option value="scheduled">Scheduled</option>
-                  </select>
-                </div>
                 <div>
                   <label htmlFor="scheduledAt" className="label">Schedule For</label>
                   <input

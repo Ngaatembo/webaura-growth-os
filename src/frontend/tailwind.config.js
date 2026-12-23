@@ -1,5 +1,7 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  // Built from variables in the pages, so Tailwind cannot find them by itself.
+  safelist: ['primary', 'secondary', 'success', 'warning'].flatMap((c) => [`bg-${c}/10`, `text-${c}`, `bg-${c}-500`]),
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",

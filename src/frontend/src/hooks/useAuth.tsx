@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 
 interface User {
   id: string;
@@ -7,7 +8,7 @@ interface User {
   firstName: string;
   lastName: string;
   tenantId: string | null;
-  role: string;
+  role: string | null;
   memberships: Array<{
     tenantId: string;
     role: string;
@@ -43,6 +44,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
+  // Cached responses belong to one user in one workspace.
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     // Check for existing session
@@ -89,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(data.error || 'Login failed');
     }
 
+    queryClient.clear();
     localStorage.setItem('auth_token', data.token);
     setUser(data.user);
     navigate('/');
@@ -107,12 +111,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(data.error || 'Registration failed');
     }
 
+    queryClient.clear();
     localStorage.setItem('auth_token', data.token);
     setUser(data.user);
     navigate('/');
   };
 
   const logout = async () => {
+    const token = localStorage.getItem('auth_token');
+    if (token) {
+      // Ends the session on the server too. Local sign-out must work regardless.
+      await fetch(`${API_URL}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => undefined);
+    }
+    queryClient.clear();
     localStorage.removeItem('auth_token');
     setUser(null);
     navigate('/login');
@@ -137,6 +148,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(data.error || 'Failed to switch tenant');
     }
 
+    queryClient.clear();
     localStorage.setItem('auth_token', data.token);
     setUser(data.user);
   };
