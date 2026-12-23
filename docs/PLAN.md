@@ -34,7 +34,7 @@ From two videos the owner chose on 2026-12-23: one AI marketing team for a small
 | Which posts brought sales | Nothing | Needs publishing and payment data first |
 | AI images, video, voice | Nothing | Paid per item; last |
 
-Proposed order: follow-up sequences, lead form, morning brief, chat with the chief, then Facebook and Instagram publishing. The first four need no new outside account. Apply for Meta and Google access early, because the wait is theirs.
+The seven-day build in `opencode-tasks.md` is the order of work. Apply for Meta and Google access early, because the wait is theirs.
 
 One engine runs all of it: the queue, the approvals and the audit trail that exist now. New departments are new operation types, not new tools. A drag-and-drop builder like n8n is not planned.
 
