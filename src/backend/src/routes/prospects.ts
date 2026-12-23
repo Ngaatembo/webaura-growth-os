@@ -318,53 +318,7 @@ prospectRoutes.delete('/:id', async (c) => {
   return c.json({ success: true });
 });
 
-// List contacts
-prospectRoutes.get('/contacts', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
 
-  const prospectId = c.req.query('prospect_id');
-  const supabase = getSupabaseClient(c.env);
-
-  let query = supabase
-    .from('contacts')
-    .select('*, prospects(name, company)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false });
-
-  if (prospectId) {
-    query = query.eq('prospect_id', prospectId);
-  }
-
-  const { data: contacts } = await query;
-
-  return c.json({ contacts });
-});
-
-// Create contact
-prospectRoutes.post('/contacts', zValidator('json', createContactSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const contactData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: contact, error } = await supabase
-    .from('contacts')
-    .insert({ ...contactData, tenant_id: tenantId })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ contact }, 201);
-});
 
 // List conversations
 prospectRoutes.get('/conversations', async (c) => {
