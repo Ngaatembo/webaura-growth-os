@@ -40,6 +40,9 @@ const CHANNELS: { provider: string; name: string; help: string; fields: Field[] 
   },
 ];
 
+// These have their own form, and no account to connect.
+export const CHANNEL_PROVIDERS = CHANNELS.map((channel) => channel.provider);
+
 // The public half of each channel's setup. Keys and tokens are Worker secrets.
 export function ChannelSettings({ integrations }: { integrations: Saved[] }) {
   return (
