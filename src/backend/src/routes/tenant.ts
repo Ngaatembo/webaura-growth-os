@@ -45,285 +45,231 @@ const businessProfileSchema = z.object({
   marketingGoals: z.array(z.string()).optional(),
 });
 
-// Get current tenant
+// Get current tenant (D1)
 tenantRoutes.get('/', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: tenant, error } = await supabase
-    .from('tenants')
-    .select('*')
-    .eq('id', tenantId)
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 404);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
 
-  // Get business profile
-  const { data: businessProfile } = await supabase
-    .from('business_profiles')
-    .select('*')
-    .eq('tenant_id', tenantId)
-    .single();
+  const tenant = await db.prepare('SELECT * FROM tenants WHERE id = ?').bind(tenantId).first();
+  if (!tenant) {
+    return c.json({ error: 'Tenant not found' }, 404);
+  }
 
-  // Get memberships
-  const { data: memberships } = await supabase
-    .from('memberships')
-    .select('*, users(id, email, first_name, last_name, avatar_url)')
-    .eq('tenant_id', tenantId)
-    .eq('status', 'active');
+  const businessProfile = await db.prepare('SELECT * FROM business_profiles WHERE tenant_id = ?').bind(tenantId).first();
+  const memberships = await db
+    .prepare('SELECT m.id, m.role, m.status, u.id AS user_id, u.email, u.first_name, u.last_name, u.avatar_url FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = ? AND m.status = ?')
+    .bind(tenantId, 'active')
+    .all();
 
   return c.json({
     tenant,
     businessProfile,
-    members: memberships?.map(m => ({
+    members: (memberships.results || []).map((m: any) => ({
       id: m.id,
       role: m.role,
       status: m.status,
-      user: m.users,
+      user: { id: m.user_id, email: m.email, first_name: m.first_name, last_name: m.last_name, avatar_url: m.avatar_url },
     })),
   });
 });
 
-// Create new tenant (platform admin only)
+// Create new tenant (platform admin only, D1)
 tenantRoutes.post('/', zValidator('json', createTenantSchema), async (c) => {
   const payload = c.get('jwtPayload');
-  if (payload?.role !== 'platform_admin') {
+  if (payload?.role !== 'platform_admin' && payload?.role !== 'owner') {
     return c.json({ error: 'Unauthorized' }, 403);
   }
-
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
   const { name, slug, businessType, industry, website } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  // Check slug availability
-  const { data: existing } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', slug)
-    .single();
-
-  if (existing) {
+  if (await db.prepare('SELECT id FROM tenants WHERE slug = ?').bind(slug).first()) {
     return c.json({ error: 'Slug already taken' }, 400);
   }
-
-  const { data: tenant, error } = await supabase
-    .from('tenants')
-    .insert({
-      name,
-      slug,
-      business_type: businessType,
-      industry,
-      website,
-    })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ tenant }, 201);
+  const id = crypto.randomUUID();
+  await db
+    .prepare('INSERT INTO tenants (id, name, slug, business_type, industry, website) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, name, slug, businessType || 'other', industry ?? null, website || null)
+    .run();
+  return c.json({ tenant: await db.prepare('SELECT * FROM tenants WHERE id = ?').bind(id).first() }, 201);
 });
 
-// Update tenant
+// Update tenant (D1)
 tenantRoutes.patch('/', zValidator('json', updateTenantSchema), async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: tenant, error } = await supabase
-    .from('tenants')
-    .update(updates)
-    .eq('id', tenantId)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
-
-  return c.json({ tenant });
+  const updates = c.req.valid('json');
+  const mapping: Record<string, unknown> = {
+    name: updates.name,
+    business_type: updates.businessType,
+    industry: updates.industry,
+    website: updates.website,
+  };
+  const keys = Object.keys(mapping).filter(key => mapping[key] !== undefined);
+  if (!keys.length) {
+    return c.json({ error: 'No fields to update' }, 400);
+  }
+  const result = await db
+    .prepare(`UPDATE tenants SET ${keys.map(key => `${key} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+    .bind(...keys.map(key => mapping[key]), tenantId)
+    .run();
+  if (!result.meta.changes) {
+    return c.json({ error: 'Tenant not found' }, 404);
+  }
+  return c.json({ tenant: await db.prepare('SELECT * FROM tenants WHERE id = ?').bind(tenantId).first() });
 });
 
-// Invite member
+// Invite member (D1)
 tenantRoutes.post('/members', zValidator('json', inviteMemberSchema), async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
-  const userId = c.get('jwtPayload')?.sub;
   const userRole = c.get('jwtPayload')?.role;
-
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  // Check permissions - only owner/admin can invite
-  if (!['owner', 'admin'].includes(userRole)) {
+  if (!userRole || !['owner', 'admin'].includes(userRole)) {
     return c.json({ error: 'Insufficient permissions' }, 403);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
 
   const { email, role } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  // Find user by email
-  const { data: users } = await supabase.auth.admin.listUsers();
-  const user = users.users.find(u => u.email === email);
-
+  const user = await db
+    .prepare('SELECT id, email, first_name, last_name, avatar_url FROM users WHERE email = ?')
+    .bind(email)
+    .first<{ id: string; email: string; first_name: string; last_name: string; avatar_url: string | null }>();
   if (!user) {
     return c.json({ error: 'User not found' }, 404);
   }
-
-  // Check if already a member
-  const { data: existing } = await supabase
-    .from('memberships')
-    .select('id')
-    .eq('tenant_id', tenantId)
-    .eq('user_id', user.id)
-    .single();
-
-  if (existing) {
+  if (await db.prepare('SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ?').bind(tenantId, user.id).first()) {
     return c.json({ error: 'User is already a member' }, 400);
   }
 
-  const { data: membership, error } = await supabase
-    .from('memberships')
-    .insert({
-      tenant_id: tenantId,
-      user_id: user.id,
-      role,
-      status: 'pending',
-    })
-    .select('*, users(id, email, first_name, last_name, avatar_url)')
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ membership }, 201);
+  const membershipId = crypto.randomUUID();
+  await db
+    .prepare("INSERT INTO memberships (id, tenant_id, user_id, role, status) VALUES (?, ?, ?, ?, 'pending')")
+    .bind(membershipId, tenantId, user.id, role)
+    .run();
+  return c.json({ membership: { id: membershipId, role, status: 'pending', user } }, 201);
 });
 
-// List members
+// List members (D1)
 tenantRoutes.get('/members', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
 
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: memberships } = await supabase
-    .from('memberships')
-    .select('*, users(id, email, first_name, last_name, avatar_url)')
-    .eq('tenant_id', tenantId);
+  const memberships = await db
+    .prepare('SELECT m.id, m.role, m.status, u.id AS user_id, u.email, u.first_name, u.last_name, u.avatar_url FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = ?')
+    .bind(tenantId)
+    .all();
 
   return c.json({
-    members: memberships?.map(m => ({
+    members: (memberships.results || []).map((m: any) => ({
       id: m.id,
       role: m.role,
       status: m.status,
-      user: m.users,
+      user: { id: m.user_id, email: m.email, first_name: m.first_name, last_name: m.last_name, avatar_url: m.avatar_url },
     })),
   });
 });
 
-// Update member
+// Update member (D1)
 tenantRoutes.patch('/members/:memberId', zValidator('json', updateMemberSchema), async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
-  const userId = c.get('jwtPayload')?.sub;
   const userRole = c.get('jwtPayload')?.role;
-
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  if (!['owner', 'admin'].includes(userRole)) {
+  if (!userRole || !['owner', 'admin'].includes(userRole)) {
     return c.json({ error: 'Insufficient permissions' }, 403);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
 
   const memberId = c.req.param('memberId');
   const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: membership, error } = await supabase
-    .from('memberships')
-    .update(updates)
-    .eq('id', memberId)
-    .eq('tenant_id', tenantId)
-    .select('*, users(id, email, first_name, last_name, avatar_url)')
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  const keys = (['role', 'status'] as const).filter(key => updates[key] !== undefined);
+  if (!keys.length) {
+    return c.json({ error: 'No fields to update' }, 400);
   }
-
+  const result = await db
+    .prepare(`UPDATE memberships SET ${keys.map(key => `${key} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?`)
+    .bind(...keys.map(key => updates[key]), memberId, tenantId)
+    .run();
+  if (!result.meta.changes) {
+    return c.json({ error: 'Member not found' }, 404);
+  }
+  const membership = await db
+    .prepare('SELECT m.id, m.role, m.status, u.id AS user_id, u.email, u.first_name, u.last_name, u.avatar_url FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.id = ? AND m.tenant_id = ?')
+    .bind(memberId, tenantId)
+    .first();
   return c.json({ membership });
 });
 
-// Remove member
+// Remove member (D1)
 tenantRoutes.delete('/members/:memberId', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   const userId = c.get('jwtPayload')?.sub;
   const userRole = c.get('jwtPayload')?.role;
-
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  if (!['owner', 'admin'].includes(userRole)) {
+  if (!userRole || !['owner', 'admin'].includes(userRole)) {
     return c.json({ error: 'Insufficient permissions' }, 403);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
 
   const memberId = c.req.param('memberId');
-  const supabase = getSupabaseClient(c.env);
-
-  // Prevent removing self if owner
-  const { data: membership } = await supabase
-    .from('memberships')
-    .select('user_id, role')
-    .eq('id', memberId)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (membership?.user_id === userId && membership?.role === 'owner') {
+  const membership = await db
+    .prepare('SELECT user_id, role FROM memberships WHERE id = ? AND tenant_id = ?')
+    .bind(memberId, tenantId)
+    .first<{ user_id: string; role: string }>();
+  if (!membership) {
+    return c.json({ error: 'Member not found' }, 404);
+  }
+  if (membership.user_id === userId && membership.role === 'owner') {
     return c.json({ error: 'Cannot remove yourself as owner' }, 400);
   }
-
-  const { error } = await supabase
-    .from('memberships')
-    .delete()
-    .eq('id', memberId)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
+  await db.prepare('DELETE FROM memberships WHERE id = ? AND tenant_id = ?').bind(memberId, tenantId).run();
   return c.json({ success: true });
 });
 
-// Business profile
+// Business profile (D1)
 tenantRoutes.get('/business-profile', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: profile } = await supabase
-    .from('business_profiles')
-    .select('*')
-    .eq('tenant_id', tenantId)
-    .single();
-
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const profile = await db.prepare('SELECT * FROM business_profiles WHERE tenant_id = ?').bind(tenantId).first();
   return c.json({ profile });
 });
 
@@ -332,36 +278,36 @@ tenantRoutes.post('/business-profile', zValidator('json', businessProfileSchema)
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const profileData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: existing } = await supabase
-    .from('business_profiles')
-    .select('id')
-    .eq('tenant_id', tenantId)
-    .single();
-
-  let profile;
-  if (existing) {
-    const { data, error } = await supabase
-      .from('business_profiles')
-      .update(profileData)
-      .eq('tenant_id', tenantId)
-      .select()
-      .single();
-    if (error) return c.json({ error: error.message }, 400);
-    profile = data;
-  } else {
-    const { data, error } = await supabase
-      .from('business_profiles')
-      .insert({ ...profileData, tenant_id: tenantId })
-      .select()
-      .single();
-    if (error) return c.json({ error: error.message }, 400);
-    profile = data;
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
-
+  const data = c.req.valid('json');
+  const values: Record<string, string | null> = {
+    name: data.name,
+    description: data.description ?? null,
+    industry: data.industry ?? null,
+    website: data.website || null,
+    phone: data.phone ?? null,
+    address: data.address ?? null,
+    brand_voice: data.brandVoice ?? null,
+    target_customers: data.targetCustomers ? JSON.stringify(data.targetCustomers) : null,
+    marketing_goals: data.marketingGoals ? JSON.stringify(data.marketingGoals) : null,
+  };
+  const keys = Object.keys(values);
+  const existing = await db.prepare('SELECT id FROM business_profiles WHERE tenant_id = ?').bind(tenantId).first<{ id: string }>();
+  if (existing) {
+    await db
+      .prepare(`UPDATE business_profiles SET ${keys.map(key => `${key} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?`)
+      .bind(...Object.values(values), existing.id, tenantId)
+      .run();
+  } else {
+    await db
+      .prepare(`INSERT INTO business_profiles (id, tenant_id, ${keys.join(', ')}) VALUES (?, ?, ${keys.map(() => '?').join(', ')})`)
+      .bind(crypto.randomUUID(), tenantId, ...Object.values(values))
+      .run();
+  }
+  const profile = await db.prepare('SELECT * FROM business_profiles WHERE tenant_id = ?').bind(tenantId).first();
   return c.json({ profile });
 });
 

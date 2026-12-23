@@ -255,16 +255,16 @@ export class IntegrationService {
   ): Promise<PublishResult> {
     switch (platform.toLowerCase()) {
       case 'facebook':
-        return this.publishToFacebook(tenantId, accountId, content);
+        return this.publishToFacebook(tenantId, accountId, content as { message: string; link?: string; imageUrl?: string; videoUrl?: string });
       case 'instagram':
-        return this.publishToInstagram(tenantId, accountId, content);
+        return this.publishToInstagram(tenantId, accountId, content as { caption: string; imageUrl: string; isCarousel?: boolean; carouselUrls?: string[] });
       case 'linkedin':
-        return this.publishToLinkedIn(tenantId, accountId, content);
+        return this.publishToLinkedIn(tenantId, accountId, content as { text: string; articleUrl?: string; imageUrl?: string });
       case 'twitter':
       case 'x':
-        return this.publishToTwitter(tenantId, accountId, content);
+        return this.publishToTwitter(tenantId, accountId, content as { text: string; mediaIds?: string[]; replyTo?: string });
       case 'tiktok':
-        return this.publishToTikTok(tenantId, accountId, content);
+        return this.publishToTikTok(tenantId, accountId, content as { videoUrl: string; caption: string; privacyLevel?: 'PUBLIC' | 'FRIENDS' | 'PRIVATE' });
       default:
         return { success: false, error: `Unsupported platform: ${platform}` };
     }
@@ -901,7 +901,7 @@ export class IntegrationService {
     // Find related content item
     const { data: contentItem } = await supabase
       .from('content_items')
-      .select('id')
+      .select('id, engagement')
       .eq('tenant_id', tenantId)
       .eq('metadata->>external_id', value.media_id)
       .single();

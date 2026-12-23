@@ -3,6 +3,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { getSupabaseClient } from '../lib/supabase';
 import { encodeBase64, decodeBase64 } from '../lib/base64';
+import { encryptToken } from '../lib/token-crypto';
 import type { AppEnv } from '../lib/types';
 
 const integrationRoutes = new Hono<AppEnv>();
@@ -27,79 +28,104 @@ const connectAccountSchema = z.object({
   metadata: z.record(z.any()).optional(),
 });
 
-// List integrations
+// List integrations (D1)
 integrationRoutes.get('/', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: integrations } = await supabase
-    .from('integrations')
-    .select('*, connected_accounts(*)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false });
-
-  return c.json({ integrations });
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const integrations = await db.prepare('SELECT * FROM integrations WHERE tenant_id = ? ORDER BY created_at DESC').bind(tenantId).all();
+  const accounts = await db
+    .prepare("SELECT id, integration_id, provider, account_id, account_name, account_email, expires_at, scopes, created_at, CASE WHEN access_token IS NULL THEN NULL ELSE '[REDACTED]' END AS access_token, CASE WHEN refresh_token IS NULL THEN NULL ELSE '[REDACTED]' END AS refresh_token FROM connected_accounts WHERE tenant_id = ? ORDER BY created_at DESC")
+    .bind(tenantId)
+    .all();
+  const grouped = new Map<string, unknown[]>();
+  for (const account of accounts.results || []) {
+    const row = account as { integration_id: string };
+    grouped.set(row.integration_id, [...(grouped.get(row.integration_id) || []), account]);
+  }
+  return c.json({
+    integrations: (integrations.results || []).map((integration: any) => ({
+      ...integration,
+      connected_accounts: grouped.get(integration.id) || [],
+    })),
+  });
 });
 
-// Get integration
+// Connected accounts must be registered before /:id so it is not shadowed.
+integrationRoutes.get('/accounts', async (c) => {
+  const tenantId = c.get('jwtPayload')?.tenant_id;
+  if (!tenantId) {
+    return c.json({ error: 'No tenant context' }, 400);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  try {
+    const accounts = await db
+      .prepare("SELECT a.id, a.integration_id, a.provider, a.account_id, a.account_name, a.account_email, a.expires_at, a.scopes, a.metadata, a.created_at, CASE WHEN a.access_token IS NULL THEN NULL ELSE '[REDACTED]' END AS access_token, CASE WHEN a.refresh_token IS NULL THEN NULL ELSE '[REDACTED]' END AS refresh_token, i.name AS integration_name, i.provider AS integration_provider, i.provider_type FROM connected_accounts a LEFT JOIN integrations i ON i.id = a.integration_id AND i.tenant_id = a.tenant_id WHERE a.tenant_id = ? ORDER BY a.created_at DESC")
+      .bind(tenantId)
+      .all();
+    return c.json({
+      accounts: (accounts.results || []).map((account: any) => ({
+        ...account,
+        integrations: account.integration_name
+          ? { name: account.integration_name, provider: account.integration_provider, provider_type: account.provider_type }
+          : null,
+      })),
+    });
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : 'Could not list accounts' }, 500);
+  }
+});
+
+// Get integration (D1)
 integrationRoutes.get('/:id', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
   const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: integration } = await supabase
-    .from('integrations')
-    .select('*, connected_accounts(*)')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
+  const integration = await db.prepare('SELECT * FROM integrations WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first();
   if (!integration) {
     return c.json({ error: 'Integration not found' }, 404);
   }
-
-  return c.json({ integration });
+  const accounts = await db
+    .prepare("SELECT id, provider, account_id, account_name, account_email, expires_at, scopes, created_at, CASE WHEN access_token IS NULL THEN NULL ELSE '[REDACTED]' END AS access_token, CASE WHEN refresh_token IS NULL THEN NULL ELSE '[REDACTED]' END AS refresh_token FROM connected_accounts WHERE integration_id = ? AND tenant_id = ? ORDER BY created_at DESC")
+    .bind(id, tenantId)
+    .all();
+  return c.json({ integration: { ...integration, connected_accounts: accounts.results || [] } });
 });
 
-// Create integration
+// Create integration (D1)
 integrationRoutes.post('/', zValidator('json', createIntegrationSchema), async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const { provider, providerType, name, config } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: integration, error } = await supabase
-    .from('integrations')
-    .insert({
-      tenant_id: tenantId,
-      provider,
-      provider_type: providerType,
-      name,
-      config,
-      status: 'disconnected',
-    })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
-
-  return c.json({ integration }, 201);
+  const { provider, providerType, name, config } = c.req.valid('json');
+  const id = crypto.randomUUID();
+  await db
+    .prepare("INSERT INTO integrations (id, tenant_id, provider, provider_type, name, config, status) VALUES (?, ?, ?, ?, ?, ?, 'disconnected')")
+    .bind(id, tenantId, provider, providerType, name, JSON.stringify(config))
+    .run();
+  return c.json({ integration: await db.prepare('SELECT * FROM integrations WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first() }, 201);
 });
 
-// Update integration
+// Update integration (D1)
 integrationRoutes.patch('/:id', zValidator('json', z.object({
   name: z.string().optional(),
   config: z.record(z.any()).optional(),
@@ -109,178 +135,167 @@ integrationRoutes.patch('/:id', zValidator('json', z.object({
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const id = c.req.param('id');
-  const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: integration, error } = await supabase
-    .from('integrations')
-    .update(updates)
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
-
-  return c.json({ integration });
+  const updates = c.req.valid('json');
+  const mapping: Record<string, unknown> = {
+    name: updates.name,
+    config: updates.config ? JSON.stringify(updates.config) : undefined,
+    status: updates.status,
+  };
+  const keys = Object.keys(mapping).filter(key => mapping[key] !== undefined);
+  if (!keys.length) {
+    return c.json({ error: 'No fields to update' }, 400);
+  }
+  const result = await db
+    .prepare(`UPDATE integrations SET ${keys.map(key => `${key} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?`)
+    .bind(...keys.map(key => mapping[key]), c.req.param('id'), tenantId)
+    .run();
+  if (!result.meta.changes) {
+    return c.json({ error: 'Integration not found' }, 404);
+  }
+  return c.json({ integration: await db.prepare('SELECT * FROM integrations WHERE id = ? AND tenant_id = ?').bind(c.req.param('id'), tenantId).first() });
 });
 
-// Delete integration
+// Delete integration (D1)
 integrationRoutes.delete('/:id', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { error } = await supabase
-    .from('integrations')
-    .delete()
-    .eq('id', id)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
-
+  const result = await db.prepare('DELETE FROM integrations WHERE id = ? AND tenant_id = ?').bind(c.req.param('id'), tenantId).run();
+  if (!result.meta.changes) {
+    return c.json({ error: 'Integration not found' }, 404);
+  }
   return c.json({ success: true });
 });
 
-// Connect account
+// Connect account (D1, tokens encrypted with AES-GCM)
 integrationRoutes.post('/accounts', zValidator('json', connectAccountSchema), async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  if (!c.env.TOKEN_ENCRYPTION_KEY) {
+    return c.json({ error: 'TOKEN_ENCRYPTION_KEY is not configured' }, 503);
+  }
 
   const accountData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  // Verify integration belongs to tenant
-  const { data: integration } = await supabase
-    .from('integrations')
-    .select('id')
-    .eq('id', accountData.integrationId)
-    .eq('tenant_id', tenantId)
-    .single();
-
+  const integration = await db
+    .prepare('SELECT id, provider FROM integrations WHERE id = ? AND tenant_id = ?')
+    .bind(accountData.integrationId, tenantId)
+    .first<{ id: string; provider: string }>();
   if (!integration) {
     return c.json({ error: 'Integration not found' }, 404);
   }
 
-  // Encrypt tokens before storage (in production, use proper encryption)
-  const encryptedAccessToken = encodeBase64(accountData.accessToken);
-  const encryptedRefreshToken = accountData.refreshToken
-    ? encodeBase64(accountData.refreshToken)
+  const accessToken = await encryptToken(accountData.accessToken, c.env.TOKEN_ENCRYPTION_KEY);
+  const refreshToken = accountData.refreshToken
+    ? await encryptToken(accountData.refreshToken, c.env.TOKEN_ENCRYPTION_KEY)
     : null;
 
-  const { data: account, error } = await supabase
-    .from('connected_accounts')
-    .insert({
-      tenant_id: tenantId,
-      integration_id: accountData.integrationId,
-      provider: 'manual', // Will be set from integration
-      account_id: accountData.accountId,
-      account_name: accountData.accountName,
-      account_email: accountData.accountEmail,
-      access_token: encryptedAccessToken,
-      refresh_token: encryptedRefreshToken,
-      expires_at: accountData.expiresAt,
-      scopes: accountData.scopes,
-      metadata: accountData.metadata,
-    })
-    .select()
-    .single();
+  const accountId = crypto.randomUUID();
+  await db.batch([
+    db
+      .prepare('INSERT INTO connected_accounts (id, tenant_id, integration_id, provider, account_id, account_name, account_email, access_token, refresh_token, expires_at, scopes, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(
+        accountId,
+        tenantId,
+        accountData.integrationId,
+        integration.provider,
+        accountData.accountId,
+        accountData.accountName,
+        accountData.accountEmail ?? null,
+        accessToken,
+        refreshToken,
+        accountData.expiresAt ?? null,
+        accountData.scopes ? JSON.stringify(accountData.scopes) : null,
+        accountData.metadata ? JSON.stringify(accountData.metadata) : null,
+      ),
+    db
+      .prepare("UPDATE integrations SET status = 'connected', last_sync_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?")
+      .bind(accountData.integrationId, tenantId),
+  ]);
 
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  // Update integration status
-  await supabase
-    .from('integrations')
-    .update({ status: 'connected', last_sync_at: new Date().toISOString() })
-    .eq('id', accountData.integrationId);
-
-  return c.json({ account }, 201);
+  return c.json(
+    {
+      account: await db
+        .prepare("SELECT id, provider, account_id, account_name, account_email, expires_at, scopes, created_at, CASE WHEN access_token IS NULL THEN NULL ELSE '[REDACTED]' END AS access_token, CASE WHEN refresh_token IS NULL THEN NULL ELSE '[REDACTED]' END AS refresh_token FROM connected_accounts WHERE id = ? AND tenant_id = ?")
+        .bind(accountId, tenantId)
+        .first(),
+    },
+    201,
+  );
 });
 
-// List connected accounts
+// List connected accounts (D1, tokens never returned)
 integrationRoutes.get('/accounts', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
 
-  const supabase = getSupabaseClient(c.env);
+  try {
+    const accounts = await db
+      .prepare("SELECT a.id, a.integration_id, a.provider, a.account_id, a.account_name, a.account_email, a.expires_at, a.scopes, a.metadata, a.created_at, CASE WHEN a.access_token IS NULL THEN NULL ELSE '[REDACTED]' END AS access_token, CASE WHEN a.refresh_token IS NULL THEN NULL ELSE '[REDACTED]' END AS refresh_token, i.name AS integration_name, i.provider AS integration_provider, i.provider_type FROM connected_accounts a LEFT JOIN integrations i ON i.id = a.integration_id AND i.tenant_id = a.tenant_id WHERE a.tenant_id = ? ORDER BY a.created_at DESC")
+      .bind(tenantId)
+      .all();
 
-  const { data: accounts } = await supabase
-    .from('connected_accounts')
-    .select('*, integrations(name, provider, provider_type)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false });
-
-  // Don't return actual tokens
-  const sanitizedAccounts = accounts?.map(a => ({
-    ...a,
-    access_token: '[REDACTED]',
-    refresh_token: a.refresh_token ? '[REDACTED]' : null,
-  })) || [];
-
-  return c.json({ accounts: sanitizedAccounts });
+    return c.json({
+      accounts: (accounts.results || []).map((account: any) => ({
+        ...account,
+        integrations: account.integration_name
+          ? { name: account.integration_name, provider: account.integration_provider, provider_type: account.provider_type }
+          : null,
+      })),
+    });
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : 'Could not list accounts' }, 500);
+  }
 });
 
-// Disconnect account
+// Disconnect account (D1)
 integrationRoutes.delete('/accounts/:id', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
   const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: account } = await supabase
-    .from('connected_accounts')
-    .select('integration_id')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
+  const account = await db
+    .prepare('SELECT integration_id FROM connected_accounts WHERE id = ? AND tenant_id = ?')
+    .bind(id, tenantId)
+    .first<{ integration_id: string | null }>();
   if (!account) {
     return c.json({ error: 'Account not found' }, 404);
   }
-
-  const { error } = await supabase
-    .from('connected_accounts')
-    .delete()
-    .eq('id', id)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  await db.prepare('DELETE FROM connected_accounts WHERE id = ? AND tenant_id = ?').bind(id, tenantId).run();
+  const remaining = account.integration_id
+    ? await db.prepare('SELECT id FROM connected_accounts WHERE integration_id = ? AND tenant_id = ? LIMIT 1').bind(account.integration_id, tenantId).first()
+    : null;
+  if (!remaining && account.integration_id) {
+    await db
+      .prepare("UPDATE integrations SET status = 'disconnected', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?")
+      .bind(account.integration_id, tenantId)
+      .run();
   }
-
-  // Check if any other accounts exist for this integration
-  const { data: otherAccounts } = await supabase
-    .from('connected_accounts')
-    .select('id')
-    .eq('integration_id', account.integration_id)
-    .limit(1);
-
-  if (!otherAccounts || otherAccounts.length === 0) {
-    await supabase
-      .from('integrations')
-      .update({ status: 'disconnected' })
-      .eq('id', account.integration_id);
-  }
-
   return c.json({ success: true });
 });
 
@@ -403,19 +418,18 @@ integrationRoutes.get('/oauth/:provider/callback', async (c) => {
   }
 });
 
-// Helper function for token exchange (simplified)
-async function exchangeCodeForTokens(provider: string, code: string, env: any) {
-  // This would be implemented per provider with proper API calls
-  // For now, returning mock structure
+// Token exchange is NOT implemented. Returning a failure stops the callback
+// from ever storing fake credentials as a connected account.
+async function exchangeCodeForTokens(_provider: string, _code: string, _env: any) {
   return {
-    success: true,
-    accessToken: 'mock_access_token',
-    refreshToken: 'mock_refresh_token',
-    expiresAt: new Date(Date.now() + 3600000).toISOString(),
-    accountId: 'mock_account_id',
-    accountName: 'Mock Account',
-    accountEmail: 'mock@example.com',
-    scopes: ['basic'],
+    success: false as const,
+    accessToken: '',
+    refreshToken: '',
+    expiresAt: '',
+    accountId: '',
+    accountName: '',
+    accountEmail: '',
+    scopes: [] as string[],
   };
 }
 

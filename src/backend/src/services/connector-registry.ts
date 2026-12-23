@@ -762,7 +762,7 @@ export class ConnectorRegistry {
     return tokens.access_token;
   }
 
-  async makeAuthenticatedRequest<T>(
+  async makeAuthenticatedRequest<T = Record<string, any>>(
     tenantId: string,
     accountId: string,
     endpoint: string,
@@ -931,40 +931,40 @@ export class ConnectorRegistry {
 
   private async fetchFacebookAccount(accessToken: string) {
     const response = await fetch(`https://graph.facebook.com/v18.0/me?fields=id,name,email&access_token=${accessToken}`);
-    return response.json();
+    return (await response.json()) as { id: string; name: string; email?: string };
   }
 
   private async fetchInstagramAccount(accessToken: string) {
     const response = await fetch(`https://graph.instagram.com/me?fields=id,username&access_token=${accessToken}`);
-    return response.json();
+    return (await response.json()) as { id: string; name: string; email?: string };
   }
 
   private async fetchLinkedInAccount(accessToken: string) {
     const response = await fetch('https://api.linkedin.com/v2/userinfo', {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    return response.json();
+    return (await response.json()) as { id: string; name: string; email?: string };
   }
 
   private async fetchTwitterAccount(accessToken: string) {
     const response = await fetch('https://api.twitter.com/2/users/me', {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    return response.json();
+    return (await response.json()) as { id: string; name: string; email?: string };
   }
 
   private async fetchGoogleAccount(accessToken: string) {
     const response = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    return response.json();
+    return (await response.json()) as { id: string; name: string; email?: string };
   }
 
   private async fetchTikTokAccount(accessToken: string) {
     const response = await fetch('https://open.tiktokapis.com/v2/user/info/', {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    return response.json();
+    return (await response.json()) as { id: string; name: string; email?: string };
   }
 
   private async fetchShopifyAccount(accessToken: string) {
@@ -976,6 +976,6 @@ export class ConnectorRegistry {
     const response = await fetch('https://public-api.wordpress.com/rest/v1.1/me/', {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    return response.json();
+    return (await response.json()) as { id: string; name: string; email?: string };
   }
 }

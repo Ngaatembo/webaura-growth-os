@@ -95,6 +95,16 @@ export class ModelRouter {
         apiKey: this.env.OPENROUTER_API_KEY,
       });
     }
+
+    // Groq (OpenAI-compatible endpoint)
+    if (this.env.GROQ_API_KEY) {
+      this.modelConfigs.set('gpt-oss-120b', {
+        id: 'openai/gpt-oss-120b',
+        provider: 'openai',
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: this.env.GROQ_API_KEY,
+      });
+    }
   }
 
   async runAgent(
@@ -156,7 +166,7 @@ export class ModelRouter {
     options: RunAgentOptions
   ): Promise<AgentResult> {
     const messages = [
-      { role: 'system', content: agent.instructions },
+      { role: 'system', content: agent.instructions + '\n\nReturn your answer as a JSON object.' },
       { role: 'user', content: JSON.stringify(input) },
     ];
 
@@ -287,7 +297,7 @@ export class ModelRouter {
   ): Promise<AgentResult> {
     // OpenRouter uses OpenAI-compatible format
     const messages = [
-      { role: 'system', content: agent.instructions },
+      { role: 'system', content: agent.instructions + '\n\nReturn your answer as a JSON object.' },
       { role: 'user', content: JSON.stringify(input) },
     ];
 

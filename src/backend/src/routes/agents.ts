@@ -89,7 +89,7 @@ const TASK_MODEL_MAPPING: Record<string, string[]> = {
   summarization: ['gpt-4o-mini', 'claude-3-haiku', 'gpt-4o'],
   content_generation: ['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro'],
   strategy: ['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro'],
-  research: ['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro'],
+  research: ['gpt-oss-120b', 'gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro'],
   sales_messaging: ['gpt-4o', 'claude-3-5-sonnet'],
   ad_copy: ['gpt-4o', 'claude-3-5-sonnet'],
   image_analysis: ['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro'],
@@ -100,64 +100,103 @@ agentRoutes.get('/models', async (c) => {
   return c.json({ models: MODEL_REGISTRY });
 });
 
-// List agent definitions
+// List agent definitions (D1, platform-wide)
 agentRoutes.get('/', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: agents } = await supabase
-    .from('agent_definitions')
-    .select('*')
-    .eq('is_active', true)
-    .order('created_at', { ascending: false });
-
-  return c.json({ agents });
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const agents = await db.prepare('SELECT * FROM agent_definitions WHERE is_active = 1 ORDER BY created_at DESC').all();
+  return c.json({ agents: agents.results || [] });
 });
 
-// Get agent definition
+// Agent runs (D1). Registered before /:id so "runs" is not treated as an agent id.
+agentRoutes.get('/runs', async (c) => {
+  const tenantId = c.get('jwtPayload')?.tenant_id;
+  if (!tenantId) {
+    return c.json({ error: 'No tenant context' }, 400);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '50'), 1), 100);
+  const offset = Math.max(parseInt(c.req.query('offset') || '0'), 0);
+  const runs = await db
+    .prepare('SELECT r.*, a.name AS agent_name, a.role AS agent_role FROM agent_runs r LEFT JOIN agent_definitions a ON a.id = r.agent_id WHERE r.tenant_id = ? ORDER BY r.created_at DESC LIMIT ? OFFSET ?')
+    .bind(tenantId, limit, offset)
+    .all();
+  return c.json({
+    runs: (runs.results || []).map((row: any) => {
+      const { agent_name, agent_role, ...run } = row;
+      return { ...run, agent_definitions: agent_name ? { name: agent_name, role: agent_role } : null };
+    }),
+  });
+});
+
+agentRoutes.get('/runs/:id', async (c) => {
+  const tenantId = c.get('jwtPayload')?.tenant_id;
+  if (!tenantId) {
+    return c.json({ error: 'No tenant context' }, 400);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const row = await db
+    .prepare('SELECT r.*, a.name AS agent_name, a.role AS agent_role FROM agent_runs r LEFT JOIN agent_definitions a ON a.id = r.agent_id WHERE r.id = ? AND r.tenant_id = ?')
+    .bind(c.req.param('id'), tenantId)
+    .first<any>();
+  if (!row) {
+    return c.json({ error: 'Run not found' }, 404);
+  }
+  const { agent_name, agent_role, ...run } = row;
+  return c.json({ run: { ...run, agent_definitions: agent_name ? { name: agent_name, role: agent_role } : null } });
+});
+
+// Get agent definition (D1)
 agentRoutes.get('/:id', async (c) => {
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: agent } = await supabase
-    .from('agent_definitions')
-    .select('*')
-    .eq('id', id)
-    .eq('is_active', true)
-    .single();
-
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const agent = await db.prepare('SELECT * FROM agent_definitions WHERE id = ? AND is_active = 1').bind(c.req.param('id')).first();
   if (!agent) {
     return c.json({ error: 'Agent not found' }, 404);
   }
-
   return c.json({ agent });
 });
 
-// Create agent definition (platform admin)
+// Create agent definition (platform admin, D1)
 agentRoutes.post('/', zValidator('json', createAgentSchema), async (c) => {
   const payload = c.get('jwtPayload');
   if (payload?.role !== 'platform_admin') {
     return c.json({ error: 'Unauthorized' }, 403);
   }
-
-  const agentData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: agent, error } = await supabase
-    .from('agent_definitions')
-    .insert(agentData)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
-
-  return c.json({ agent }, 201);
+  const data = c.req.valid('json');
+  const id = crypto.randomUUID();
+  await db
+    .prepare('INSERT INTO agent_definitions (id, name, description, role, instructions, tools, input_schema, output_schema) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(
+      id,
+      data.name,
+      data.description ?? null,
+      data.role,
+      data.instructions,
+      data.tools ? JSON.stringify(data.tools) : null,
+      JSON.stringify(data.inputSchema),
+      JSON.stringify(data.outputSchema),
+    )
+    .run();
+  return c.json({ agent: await db.prepare('SELECT * FROM agent_definitions WHERE id = ?').bind(id).first() }, 201);
 });
 
 // Run agent
@@ -169,17 +208,15 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
   }
 
   const { agentId, input, options } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
 
   // Get agent definition
-  const { data: agent, error: agentError } = await supabase
-    .from('agent_definitions')
-    .select('*')
-    .eq('id', agentId)
-    .eq('is_active', true)
-    .single();
+  const agent = await db.prepare('SELECT * FROM agent_definitions WHERE id = ? AND is_active = 1').bind(agentId).first<any>();
 
-  if (agentError || !agent) {
+  if (!agent) {
     return c.json({ error: 'Agent not found' }, 404);
   }
 
@@ -192,21 +229,12 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
   const selectedModel = options?.modelId || preferredModels[0];
 
   // Create agent run record
-  const { data: run, error: runError } = await supabase
-    .from('agent_runs')
-    .insert({
-      tenant_id: tenantId,
-      agent_id: agentId,
-      user_id: userId,
-      input,
-      status: 'running',
-    })
-    .select()
-    .single();
-
-  if (runError) {
-    return c.json({ error: runError.message }, 400);
-  }
+  const runId = crypto.randomUUID();
+  await db
+    .prepare('INSERT INTO agent_runs (id, tenant_id, agent_id, user_id, input, status) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(runId, tenantId, agentId, userId, JSON.stringify(input), 'running')
+    .run();
+  const run = { id: runId };
 
   try {
     // Execute agent using model router
@@ -225,32 +253,16 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
       : 0;
 
     // Update run with result
-    await supabase
-      .from('agent_runs')
-      .update({
-        output: result.output,
-        status: 'completed',
-        tokens_used: result.usage.totalTokens,
-        cost,
-        duration_ms: result.durationMs,
-        completed_at: new Date().toISOString(),
-      })
-      .eq('id', run.id);
+    await db
+      .prepare('UPDATE agent_runs SET output = ?, status = ?, tokens_used = ?, cost = ?, duration_ms = ?, completed_at = ? WHERE id = ? AND tenant_id = ?')
+      .bind(JSON.stringify(result.output), 'completed', result.usage.totalTokens, cost, result.durationMs, new Date().toISOString(), runId, tenantId)
+      .run();
 
     // Record usage
-    await supabase
-      .from('usage_records')
-      .insert({
-        tenant_id: tenantId,
-        resource_type: 'agent_run',
-        resource_id: run.id,
-        amount: result.usage.totalTokens,
-        metadata: {
-          agent_id: agentId,
-          model: selectedModel,
-          cost,
-        },
-      });
+    await db
+      .prepare('INSERT INTO usage_records (id, tenant_id, resource_type, resource_id, amount, metadata) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(crypto.randomUUID(), tenantId, 'agent_run', runId, result.usage.totalTokens, JSON.stringify({ agent_id: agentId, model: selectedModel, cost }))
+      .run();
 
     return c.json({
       run: {
@@ -263,14 +275,10 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
     });
   } catch (error) {
     // Update run with error
-    await supabase
-      .from('agent_runs')
-      .update({
-        status: 'failed',
-        error_message: error instanceof Error ? error.message : 'Unknown error',
-        completed_at: new Date().toISOString(),
-      })
-      .eq('id', run.id);
+    await db
+      .prepare('UPDATE agent_runs SET status = ?, error_message = ?, completed_at = ? WHERE id = ? AND tenant_id = ?')
+      .bind('failed', error instanceof Error ? error.message : 'Unknown error', new Date().toISOString(), runId, tenantId)
+      .run();
 
     return c.json({ error: error instanceof Error ? error.message : 'Agent execution failed' }, 500);
   }

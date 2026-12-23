@@ -69,3 +69,12 @@ The pragmatic path:
 
 Resolve finding 1: choose the data layer and make the backend consistent with it.
 Until that is decided, every other feature sits on two foundations.
+
+## Decision and progress (2026-12-23)
+
+- **Decision: D1.** The backend will move off Supabase onto Cloudflare D1.
+- Cloudflare resources created: D1 `webaura-growth` (`d70ce8aa-d2af-4581-8097-49d80f130ede`) and KV `WEBAURA_KV` (`a58fde96b05940e2a26fcf5f7a5d0288`). `src/backend/wrangler.toml` now binds both.
+- Implemented: `src/backend/src/lib/d1.ts` (`TenantStore`, all queries tenant-bound) and `src/backend/src/lib/pipeline.ts` (pipeline arithmetic). Tests: `tests/d1.test.ts`, `tests/pipeline.test.ts` - 8 passing.
+- **New blocker found:** `src/database/schema.sql` is PostgreSQL, not SQLite: `CREATE EXTENSION "uuid-ossp"`, `UUID` columns with `uuid_generate_v4()`, `JSONB`, and Postgres RLS policies (`src/database/rls.sql`). It cannot run on D1. The schema must be translated to SQLite/D1 (`TEXT` ids, `TEXT` JSON, no extensions) before any data migration.
+- Next: translate the schema to D1, then port routes (`prospects` first), then auth (Supabase Auth must be replaced).
+

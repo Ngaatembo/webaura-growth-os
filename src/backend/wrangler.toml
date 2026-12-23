@@ -10,12 +10,15 @@ vars = { ENVIRONMENT = "staging" }
 
 [[kv_namespaces]]
 binding = "WEBAURA_KV"
-id = "your-kv-namespace-id"
+id = "a58fde96b05940e2a26fcf5f7a5d0288"
 
 [[d1_databases]]
 binding = "WEBAURA_DB"
-database_id = "your-database-id"
-database_name = "webaura"
+database_id = "d70ce8aa-d2af-4581-8097-49d80f130ede"
+database_name = "webaura-growth"
 
 [ai]
 binding = "AI"
+
+[vars]
+ALLOWED_ORIGINS = "https://webaura-growth-frontend.ngaatendwew.workers.dev,http://localhost:5173,http://localhost:5174,https://app.webaura.co.zw"

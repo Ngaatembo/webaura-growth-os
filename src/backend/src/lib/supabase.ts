@@ -14,10 +14,6 @@ export function getSupabaseClient(env: { SUPABASE_URL: string; SUPABASE_SERVICE_
   return supabaseClient;
 }
 
-// Re-export for convenience
-export const supabase = {
-  from: (table: string) => getSupabaseClient({} as any).from(table),
-  auth: getSupabaseClient({} as any).auth,
-  rpc: (fn: string, params: any) => getSupabaseClient({} as any).rpc(fn, params),
-  storage: getSupabaseClient({} as any).storage,
-};
+// Module-level client removed: it instantiated Supabase at import time and
+// crashed the Worker on boot when SUPABASE_URL was not set. Routes use
+// getSupabaseClient(c.env) instead.

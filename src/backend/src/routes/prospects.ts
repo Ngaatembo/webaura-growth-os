@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { getSupabaseClient } from '../lib/supabase';
+import { TenantStore } from '../lib/d1';
+import { listProspects, pipelineSummary } from '../services/prospect-service';
 import type { AppEnv } from '../lib/types';
 
 const prospectRoutes = new Hono<AppEnv>();
@@ -57,127 +59,148 @@ const createMessageSchema = z.object({
   metadata: z.record(z.any()).optional(),
 });
 
-// List prospects
+// List prospects (D1)
 prospectRoutes.get('/', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
 
-  const supabase = getSupabaseClient(c.env);
-  const status = c.req.query('status');
-  const limit = parseInt(c.req.query('limit') || '50');
-  const offset = parseInt(c.req.query('offset') || '0');
-
-  let query = supabase
-    .from('prospects')
-    .select('*, contacts(*)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-
-  if (status) {
-    query = query.eq('status', status);
+  if (!c.env.WEBAURA_DB) return c.json({ error: 'D1 database is not configured' }, 503);
+  try {
+    const store = new TenantStore(c.env.WEBAURA_DB, tenantId);
+    const prospects = await listProspects(store, {
+      status: c.req.query('status') || undefined,
+      limit: parseInt(c.req.query('limit') || '50'),
+      offset: parseInt(c.req.query('offset') || '0'),
+    });
+    return c.json({ prospects });
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : 'Could not list prospects' }, 400);
   }
-
-  const { data: prospects } = await query;
-
-  return c.json({ prospects });
 });
 
-// Get prospect
+// Get prospect (D1)
 prospectRoutes.get('/:id', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
   const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: prospect } = await supabase
-    .from('prospects')
-    .select('*, contacts(*), conversations(*, messages(*))')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
+  const prospect = await db.prepare('SELECT * FROM prospects WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first();
   if (!prospect) {
     return c.json({ error: 'Prospect not found' }, 404);
   }
-
-  return c.json({ prospect });
+  const contacts = await db.prepare('SELECT * FROM contacts WHERE prospect_id = ? AND tenant_id = ?').bind(id, tenantId).all();
+  const conversations = await db.prepare('SELECT * FROM conversations WHERE prospect_id = ? AND tenant_id = ?').bind(id, tenantId).all();
+  const messages = await db
+    .prepare('SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.prospect_id = ? AND m.tenant_id = ?')
+    .bind(id, tenantId)
+    .all();
+  const grouped = new Map<string, unknown[]>();
+  for (const message of messages.results || []) {
+    const row = message as { conversation_id: string };
+    grouped.set(row.conversation_id, [...(grouped.get(row.conversation_id) || []), message]);
+  }
+  return c.json({
+    prospect: {
+      ...prospect,
+      contacts: contacts.results || [],
+      conversations: (conversations.results || []).map((conversation: any) => ({
+        ...conversation,
+        messages: grouped.get(conversation.id) || [],
+      })),
+    },
+  });
 });
 
-// Create prospect
+// Create prospect (D1)
 prospectRoutes.post('/', zValidator('json', createProspectSchema), async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const prospectData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: prospect, error } = await supabase
-    .from('prospects')
-    .insert({ ...prospectData, tenant_id: tenantId })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
-
-  return c.json({ prospect }, 201);
+  const data = c.req.valid('json');
+  const id = crypto.randomUUID();
+  await db
+    .prepare('INSERT INTO prospects (id, tenant_id, name, company, website, industry, source, lead_score, estimated_value, notes, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(
+      id,
+      tenantId,
+      data.name,
+      data.company ?? null,
+      data.website || null,
+      data.industry ?? null,
+      data.source ?? null,
+      data.leadScore ?? 0,
+      data.estimatedValue ?? null,
+      data.notes ?? null,
+      data.metadata ? JSON.stringify(data.metadata) : null,
+    )
+    .run();
+  return c.json({ prospect: await db.prepare('SELECT * FROM prospects WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first() }, 201);
 });
 
-// Update prospect
+// Update prospect (D1)
 prospectRoutes.patch('/:id', zValidator('json', updateProspectSchema), async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const id = c.req.param('id');
-  const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: prospect, error } = await supabase
-    .from('prospects')
-    .update(updates)
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
-
-  return c.json({ prospect });
+  const id = c.req.param('id');
+  const data = c.req.valid('json');
+  const mapping: Record<string, unknown> = {
+    name: data.name,
+    company: data.company,
+    website: data.website,
+    industry: data.industry,
+    source: data.source,
+    status: data.status,
+    lead_score: data.leadScore,
+    estimated_value: data.estimatedValue,
+    notes: data.notes,
+    metadata: data.metadata ? JSON.stringify(data.metadata) : undefined,
+  };
+  const keys = Object.keys(mapping).filter(key => mapping[key] !== undefined);
+  if (!keys.length) {
+    return c.json({ error: 'No fields to update' }, 400);
+  }
+  const result = await db
+    .prepare(`UPDATE prospects SET ${keys.map(key => `${key} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?`)
+    .bind(...keys.map(key => mapping[key]), id, tenantId)
+    .run();
+  if (!result.meta.changes) {
+    return c.json({ error: 'Prospect not found' }, 404);
+  }
+  return c.json({ prospect: await db.prepare('SELECT * FROM prospects WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first() });
 });
 
-// Delete prospect
+// Delete prospect (D1)
 prospectRoutes.delete('/:id', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { error } = await supabase
-    .from('prospects')
-    .delete()
-    .eq('id', id)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
   }
-
+  const result = await db.prepare('DELETE FROM prospects WHERE id = ? AND tenant_id = ?').bind(c.req.param('id'), tenantId).run();
+  if (!result.meta.changes) {
+    return c.json({ error: 'Prospect not found' }, 404);
+  }
   return c.json({ success: true });
 });
 
@@ -342,41 +365,16 @@ prospectRoutes.post('/messages', zValidator('json', createMessageSchema), async 
   return c.json({ message }, 201);
 });
 
-// Sales pipeline summary
+// Sales pipeline summary (D1)
 prospectRoutes.get('/pipeline/summary', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
   if (!tenantId) {
     return c.json({ error: 'No tenant context' }, 400);
   }
 
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: prospects } = await supabase
-    .from('prospects')
-    .select('status, lead_score, estimated_value')
-    .eq('tenant_id', tenantId);
-
-  const summary = {
-    new: 0,
-    contacted: 0,
-    qualified: 0,
-    not_interested: 0,
-    customer: 0,
-    totalValue: 0,
-    qualifiedValue: 0,
-  };
-
-  prospects?.forEach(p => {
-    summary[p.status as keyof typeof summary]++;
-    if (p.estimated_value) {
-      summary.totalValue += p.estimated_value;
-      if (p.status === 'qualified' || p.status === 'customer') {
-        summary.qualifiedValue += p.estimated_value;
-      }
-    }
-  });
-
-  return c.json({ summary });
+  if (!c.env.WEBAURA_DB) return c.json({ error: 'D1 database is not configured' }, 503);
+  const store = new TenantStore(c.env.WEBAURA_DB, tenantId);
+  return c.json({ summary: await pipelineSummary(store) });
 });
 
 export { prospectRoutes };

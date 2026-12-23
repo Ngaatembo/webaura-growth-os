@@ -13,46 +13,28 @@ const mockSupabase = {
     },
     signInWithPassword: vi.fn(),
   },
-  from: vi.fn(() => ({
-    insert: vi.fn(() => ({
-      select: vi.fn(() => ({
-        single: vi.fn(),
-      })),
-    })),
-    select: vi.fn(() => ({
-      eq: vi.fn(() => ({
-        eq: vi.fn(() => ({
-          single: vi.fn(),
-        })),
-      })),
-    })),
-    update: vi.fn(() => ({
-      eq: vi.fn(() => ({
-        eq: vi.fn(() => ({
-          select: vi.fn(() => ({
-            single: vi.fn(),
-          })),
-        })),
-      })),
-    })),
-    delete: vi.fn(() => ({
-      eq: vi.fn(() => ({
-        eq: vi.fn(),
-      })),
-    })),
-  })),
+  from: vi.fn(),
   rpc: vi.fn(),
 };
 
-vi.mock('../lib/supabase', () => ({
+vi.mock('../../lib/supabase', () => ({
   getSupabaseClient: () => mockSupabase,
 }));
 
+const testEnv = {
+  JWT_SECRET: 'test-secret',
+  SUPABASE_URL: 'http://localhost',
+  SUPABASE_ANON_KEY: 'anon-key',
+  SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+};
+
 describe('Auth Routes', () => {
   let app: Hono;
+  const request = (path: string, init?: RequestInit) => app.request(path, init, testEnv);
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSupabase.from.mockReset();
     app = new Hono();
     app.route('/api/v1/auth', authRoutes);
   });
@@ -79,7 +61,7 @@ describe('Auth Routes', () => {
         insert: vi.fn().mockResolvedValue({ error: null }),
       });
 
-      const res = await app.request('/api/v1/auth/register', {
+      const res = await request('/api/v1/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -93,14 +75,14 @@ describe('Auth Routes', () => {
       });
 
       expect(res.status).toBe(200);
-      const data = await res.json();
+      const data = await res.json() as { token: string; user: { email: string; tenantId?: string } };
       expect(data.token).toBeDefined();
       expect(data.user.email).toBe('test@example.com');
       expect(data.user.tenantId).toBe('tenant-123');
     });
 
     it('should return error for invalid email', async () => {
-      const res = await app.request('/api/v1/auth/register', {
+      const res = await request('/api/v1/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -115,7 +97,7 @@ describe('Auth Routes', () => {
     });
 
     it('should return error for short password', async () => {
-      const res = await app.request('/api/v1/auth/register', {
+      const res = await request('/api/v1/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -148,7 +130,7 @@ describe('Auth Routes', () => {
         }),
       });
 
-      const res = await app.request('/api/v1/auth/login', {
+      const res = await request('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -158,7 +140,7 @@ describe('Auth Routes', () => {
       });
 
       expect(res.status).toBe(200);
-      const data = await res.json();
+      const data = await res.json() as { token: string; user: { email: string; tenantId?: string } };
       expect(data.token).toBeDefined();
       expect(data.user.email).toBe('test@example.com');
     });
@@ -169,7 +151,7 @@ describe('Auth Routes', () => {
         error: { message: 'Invalid credentials' },
       });
 
-      const res = await app.request('/api/v1/auth/login', {
+      const res = await request('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

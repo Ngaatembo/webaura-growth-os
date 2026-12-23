@@ -1,0 +1,37 @@
+warning: in the working copy of 'docs/AUDIT.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/package-lock.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/package.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/index.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/lib/supabase.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/lib/types.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/routes/__tests__/auth.test.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/routes/agents.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/routes/auth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/routes/content.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/routes/integrations.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/routes/prospects.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/routes/tenant.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/services/connector-registry.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/services/integration-service.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/src/services/model-router.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/tsconfig.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/backend/wrangler.toml', LF will be replaced by CRLF the next time Git touches it
+ docs/AUDIT.md                                   |    9 [32m+[m
+ src/backend/package-lock.json                   | 3040 [32m+++++++++++++++++[m[31m------[m
+ src/backend/package.json                        |   13 [32m+[m[31m-[m
+ src/backend/src/index.ts                        |    9 [32m+[m[31m-[m
+ src/backend/src/lib/supabase.ts                 |   10 [32m+[m[31m-[m
+ src/backend/src/lib/types.ts                    |   19 [32m+[m
+ src/backend/src/routes/__tests__/auth.test.ts   |   54 [32m+[m[31m-[m
+ src/backend/src/routes/agents.ts                |  192 [32m+[m[31m-[m
+ src/backend/src/routes/auth.ts                  |  394 [32m+[m[31m--[m
+ src/backend/src/routes/content.ts               |  425 [32m+[m[31m---[m
+ src/backend/src/routes/integrations.ts          |  382 [32m+[m[31m--[m
+ src/backend/src/routes/prospects.ts             |  212 [32m+[m[31m-[m
+ src/backend/src/routes/tenant.ts                |  346 [32m++[m[31m-[m
+ src/backend/src/services/connector-registry.ts  |   16 [32m+[m[31m-[m
+ src/backend/src/services/integration-service.ts |   12 [32m+[m[31m-[m
+ src/backend/src/services/model-router.ts        |   14 [32m+[m[31m-[m
+ src/backend/tsconfig.json                       |    1 [32m+[m
+ src/backend/wrangler.toml                       |   11 [32m+[m[31m-[m
+ 18 files changed, 3191 insertions(+), 1968 deletions(-)
