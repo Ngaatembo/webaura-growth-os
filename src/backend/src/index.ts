@@ -27,7 +27,8 @@ app.use('/api/*', cors({
 
 app.get('/health', async (c) => {
   try {
-    await c.env.WEBAURA_DB.prepare('SELECT 1 FROM operations LIMIT 1').all();
+    // A column from the newest migration, so code ahead of its schema is not "ok".
+    await c.env.WEBAURA_DB.prepare('SELECT email_opt_in_at FROM contacts LIMIT 1').all();
     return c.json({ status: 'ok', timestamp: new Date().toISOString() });
   } catch {
     return c.json({ status: 'error', reason: 'database unavailable or not migrated' }, 503);

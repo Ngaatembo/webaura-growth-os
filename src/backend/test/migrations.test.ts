@@ -1,5 +1,6 @@
 import { applyD1Migrations, env } from 'cloudflare:test';
 import { expect, test } from 'vitest';
+import { app } from '../src/index';
 
 // setup.ts already migrated an empty database. This replays history as it is in
 // production: tables made by hand from the baseline, with data, no migration log.
@@ -23,7 +24,11 @@ test('upgrading a live-shaped database keeps every row', async () => {
     db.prepare("INSERT INTO contacts (id, tenant_id, first_name, last_name, email, created_at, updated_at) VALUES ('con-1', 'ten-1', 'A', 'B', ' Ann@X.co', ?1, ?1), ('con-2', 'ten-1', 'C', 'D', NULL, ?1, ?1)").bind(time),
   ]);
 
+  const health = async () => (await app.request('/health', {}, { WEBAURA_DB: db } as never)).status;
+  await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, -1));
+  expect(await health()).toBe(503);
   await applyD1Migrations(db, env.TEST_MIGRATIONS);
+  expect(await health()).toBe(200);
   await applyD1Migrations(db, env.TEST_MIGRATIONS);
 
   const counts = await db
