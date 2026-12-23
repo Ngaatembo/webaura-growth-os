@@ -1,22 +1,28 @@
 {
   "name": "webaura-backend",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "tail": "wrangler tail",
-    "cf-typegen": "wrangler types"
-  },
-  "devDependencies": {
-    "wrangler": "^3.28.0",
-    "@types/node": "^20.10.5",
-    "typescript": "^5.3.3"
+    "dev": "npm run db:migrate:local && wrangler dev --test-scheduled",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply WEBAURA_DB --local",
+    "tail": "wrangler tail"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.39.0",
-    "@hono/node-server": "^1.8.2",
-    "hono": "^3.12.0",
-    "zod": "^3.22.4"
+    "hono": "^4.13.28",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "0.23.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^5.9.3",
+    "@vitest/runner": "4.1.12",
+    "@vitest/snapshot": "4.1.12",
+    "vite": "^7.0.0",
+    "vitest": "4.1.12",
+    "wrangler": "4.124.0"
   }
 }

@@ -1,21 +1,26 @@
+# D1 and Queue bindings below carry no account-specific ids for local/staging.
+# Named environments do not inherit bindings or vars, so each one repeats them.
 name = "webaura-backend"
 main = "src/index.ts"
-compatibility_date = "2024-01-01"
+compatibility_date = "2026-08-01"
 
-[env.production]
-vars = { ENVIRONMENT = "production" }
-
-[env.staging]
-vars = { ENVIRONMENT = "staging" }
-
-[[kv_namespaces]]
-binding = "WEBAURA_KV"
-id = "your-kv-namespace-id"
+[vars]
+ENVIRONMENT = "development"
+APP_URL = "http://localhost:5173"
+SYSTEM_MONTHLY_AI_BUDGET_USD = "20"
+DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD = "5"
 
 [[d1_databases]]
 binding = "WEBAURA_DB"
-database_id = "your-database-id"
-database_name = "webaura"
+database_name = "webaura-local"
+database_id = "local"
+migrations_dir = "migrations"
 
-[ai]
-binding = "AI"
+[[queues.producers]]
+binding = "JOBS"
+queue = "webaura-jobs-local"
+
+[[queues.consumers]]
+queue = "webaura-jobs-local"
+max_batch_size = 5
+max_retries = 5
