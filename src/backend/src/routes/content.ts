@@ -1,394 +1,131 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { getSupabaseClient } from '../lib/supabase';
+import { audit } from '../lib/audit';
+import { requireCapability, requireTenant } from '../lib/auth';
+import type { Row, TenantStore } from '../lib/d1';
+import { date, optionalId, required, text } from '../lib/fields';
+import { AppError, filterParam, pagination, parseBody } from '../lib/http';
 import type { AppEnv } from '../lib/types';
 
-const contentRoutes = new Hono<AppEnv>();
+export const contentRoutes = new Hono<AppEnv>();
+contentRoutes.use('*', requireTenant);
 
-// Validation schemas
-const createCampaignSchema = z.object({
-  name: z.string().min(1).max(255),
-  description: z.string().optional(),
-  startDate: z.string().datetime().optional(),
-  endDate: z.string().datetime().optional(),
-  goals: z.array(z.string()).optional(),
-});
+const campaignFields = { description: text(5000), start_date: date, end_date: date, goals: z.array(z.string().max(500)).max(50).nullish() };
+const itemFields = { campaign_id: optionalId, content: text(50_000), scheduled_at: date };
+const contentType = z.enum(['post', 'article', 'video', 'image', 'ad']);
 
-const updateCampaignSchema = z.object({
-  name: z.string().min(1).max(255).optional(),
-  description: z.string().optional(),
-  status: z.enum(['draft', 'active', 'completed', 'archived']).optional(),
-  startDate: z.string().datetime().optional(),
-  endDate: z.string().datetime().optional(),
-  goals: z.array(z.string()).optional(),
-});
+async function assertCampaign(store: TenantStore, id: string | null | undefined): Promise<void> {
+  if (id && !(await store.get('content_campaigns', id))) throw new AppError(404, 'Campaign not found');
+}
 
-const createContentItemSchema = z.object({
-  campaignId: z.string().uuid().optional(),
-  title: z.string().min(1).max(255),
-  content: z.string().optional(),
-  contentType: z.enum(['post', 'article', 'video', 'image', 'ad']),
-  platform: z.string(),
-  status: z.enum(['draft', 'approved', 'published', 'scheduled', 'failed']).optional(),
-  scheduledAt: z.string().datetime().optional(),
-});
+async function withCampaign(store: TenantStore, items: Row[]): Promise<Row[]> {
+  const ids = [...new Set(items.map((item) => item.campaign_id).filter(Boolean))];
+  const campaigns = ids.length ? await store.select('content_campaigns', { where: { id: { op: 'in', value: ids } } }) : [];
+  return items.map((item) => {
+    const campaign = campaigns.find((row) => row.id === item.campaign_id);
+    return { ...item, campaign: campaign ? { id: campaign.id, name: campaign.name } : null };
+  });
+}
 
-const updateContentItemSchema = z.object({
-  title: z.string().min(1).max(255).optional(),
-  content: z.string().optional(),
-  contentType: z.enum(['post', 'article', 'video', 'image', 'ad']).optional(),
-  platform: z.string().optional(),
-  status: z.enum(['draft', 'approved', 'published', 'scheduled', 'failed']).optional(),
-  scheduledAt: z.string().datetime().optional(),
-});
+async function item(store: TenantStore, id: string): Promise<Row> {
+  const found = await store.get('content_items', id);
+  if (!found) throw new AppError(404, 'Content item not found');
+  return (await withCampaign(store, [found]))[0];
+}
 
-// Campaigns
 contentRoutes.get('/campaigns', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const supabase = getSupabaseClient(c.env);
-  const status = c.req.query('status');
-  const limit = parseInt(c.req.query('limit') || '50');
-  const offset = parseInt(c.req.query('offset') || '0');
-
-  let query = supabase
-    .from('content_campaigns')
-    .select('*')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-
-  if (status) {
-    query = query.eq('status', status);
-  }
-
-  const { data: campaigns } = await query;
-
-  return c.json({ campaigns });
+  return c.json({ campaigns: await c.get('tenant').store.select('content_campaigns', { ...pagination(c), where: { status: filterParam(c, 'status') } }) });
 });
 
-contentRoutes.post('/campaigns', zValidator('json', createCampaignSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const campaignData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: campaign, error } = await supabase
-    .from('content_campaigns')
-    .insert({ ...campaignData, tenant_id: tenantId })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ campaign }, 201);
+contentRoutes.post('/campaigns', requireCapability('content.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const input = await parseBody(c, z.object({ name: required(255), ...campaignFields }));
+  const id = await store.insert('content_campaigns', input);
+  return c.json({ campaign: await store.get('content_campaigns', id) }, 201);
 });
 
 contentRoutes.get('/campaigns/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: campaign } = await supabase
-    .from('content_campaigns')
-    .select('*, content_items(*)')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!campaign) {
-    return c.json({ error: 'Campaign not found' }, 404);
-  }
-
-  return c.json({ campaign });
+  const { store } = c.get('tenant');
+  const campaign = await store.get('content_campaigns', c.req.param('id'));
+  if (!campaign) throw new AppError(404, 'Campaign not found');
+  return c.json({ campaign: { ...campaign, content_items: await store.select('content_items', { where: { campaign_id: campaign.id }, limit: 500 }) } });
 });
 
-contentRoutes.patch('/campaigns/:id', zValidator('json', updateCampaignSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: campaign, error } = await supabase
-    .from('content_campaigns')
-    .update(updates)
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ campaign });
+contentRoutes.patch('/campaigns/:id', requireCapability('content.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const input = await parseBody(c, z.object({ name: required(255).optional(), status: z.enum(['draft', 'active', 'completed', 'archived']).optional(), ...campaignFields }));
+  if (!(await store.update('content_campaigns', c.req.param('id'), input))) throw new AppError(404, 'Campaign not found');
+  return c.json({ campaign: await store.get('content_campaigns', c.req.param('id')) });
 });
 
-contentRoutes.delete('/campaigns/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { error } = await supabase
-    .from('content_campaigns')
-    .delete()
-    .eq('id', id)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
+contentRoutes.delete('/campaigns/:id', requireCapability('crm.delete'), async (c) => {
+  if (!(await c.get('tenant').store.remove('content_campaigns', c.req.param('id')))) throw new AppError(404, 'Campaign not found');
   return c.json({ success: true });
 });
 
-// Content items
 contentRoutes.get('/items', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const campaignId = c.req.query('campaign_id');
-  const status = c.req.query('status');
-  const platform = c.req.query('platform');
-  const limit = parseInt(c.req.query('limit') || '50');
-  const offset = parseInt(c.req.query('offset') || '0');
-
-  const supabase = getSupabaseClient(c.env);
-
-  let query = supabase
-    .from('content_items')
-    .select('*, content_campaigns(name)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-
-  if (campaignId) {
-    query = query.eq('campaign_id', campaignId);
-  }
-  if (status) {
-    query = query.eq('status', status);
-  }
-  if (platform) {
-    query = query.eq('platform', platform);
-  }
-
-  const { data: items } = await query;
-
-  return c.json({ items });
+  const { store } = c.get('tenant');
+  const where = { status: filterParam(c, 'status'), platform: filterParam(c, 'platform'), campaign_id: filterParam(c, 'campaignId') ?? filterParam(c, 'campaign_id') };
+  return c.json({ items: await withCampaign(store, await store.select('content_items', { ...pagination(c), where })) });
 });
 
-contentRoutes.post('/items', zValidator('json', createContentItemSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const itemData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: item, error } = await supabase
-    .from('content_items')
-    .insert({ ...itemData, tenant_id: tenantId, status: itemData.status || 'draft' })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ item }, 201);
+// Status is never taken from the request: approval is its own, permissioned step,
+// and nothing here publishes, so nothing here may claim "published".
+contentRoutes.post('/items', requireCapability('content.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const input = await parseBody(c, z.object({ title: required(255), content_type: contentType, platform: required(50), ...itemFields }));
+  await assertCampaign(store, input.campaign_id);
+  const id = await store.insert('content_items', { ...input, status: 'draft' });
+  return c.json({ item: await item(store, id) }, 201);
 });
 
-contentRoutes.get('/items/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
+contentRoutes.get('/items/:id', async (c) => c.json({ item: await item(c.get('tenant').store, c.req.param('id')) }));
 
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: item } = await supabase
-    .from('content_items')
-    .select('*, content_campaigns(name)')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!item) {
-    return c.json({ error: 'Content item not found' }, 404);
-  }
-
-  return c.json({ item });
+contentRoutes.patch('/items/:id', requireCapability('content.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const input = await parseBody(c, z.object({ title: required(255).optional(), content_type: contentType.optional(), platform: required(50).optional(), ...itemFields }));
+  const current = await item(store, c.req.param('id'));
+  if (current.status === 'published') throw new AppError(409, 'Published content cannot be edited');
+  await assertCampaign(store, input.campaign_id);
+  // Whatever was approved is no longer what is stored, so it needs approval again.
+  const changed = Object.entries(input).some(([key, value]) => value !== undefined && value !== current[key]);
+  if (changed && !(await store.update('content_items', current.id, { ...input, status: 'draft' }, { status: current.status }))) throw new AppError(409, 'The item changed. Reload and try again.');
+  return c.json({ item: await item(store, current.id) });
 });
 
-contentRoutes.patch('/items/:id', zValidator('json', updateContentItemSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: item, error } = await supabase
-    .from('content_items')
-    .update(updates)
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  // If status changed to published, set published_at
-  if (updates.status === 'published') {
-    await supabase
-      .from('content_items')
-      .update({ published_at: new Date().toISOString() })
-      .eq('id', id);
-  }
-
-  return c.json({ item });
-});
-
-contentRoutes.delete('/items/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { error } = await supabase
-    .from('content_items')
-    .delete()
-    .eq('id', id)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
+contentRoutes.delete('/items/:id', requireCapability('content.write'), async (c) => {
+  if (!(await c.get('tenant').store.remove('content_items', c.req.param('id')))) throw new AppError(404, 'Content item not found');
   return c.json({ success: true });
 });
 
-// Approve content
-contentRoutes.post('/items/:id/approve', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: item, error } = await supabase
-    .from('content_items')
-    .update({ status: 'approved' })
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ item });
+contentRoutes.post('/items/:id/approve', requireCapability('approve'), async (c) => {
+  const { store, id: tenantId } = c.get('tenant');
+  const current = await item(store, c.req.param('id'));
+  if (!(await store.update('content_items', current.id, { status: 'approved' }, { status: 'draft', updated_at: current.updated_at }))) throw new AppError(409, `Only an unchanged draft can be approved (now ${current.status})`);
+  await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'content.approved', { type: 'content_item', id: current.id });
+  return c.json({ item: await item(store, current.id) });
 });
 
-// Schedule content
-contentRoutes.post('/items/:id/schedule', zValidator('json', z.object({
-  scheduledAt: z.string().datetime(),
-})), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const { scheduledAt } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: item, error } = await supabase
-    .from('content_items')
-    .update({ status: 'scheduled', scheduled_at: scheduledAt })
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ item });
+// Puts an approved item on the calendar. Publishing is not implemented yet.
+contentRoutes.post('/items/:id/schedule', requireCapability('approve'), async (c) => {
+  const { store, id: tenantId } = c.get('tenant');
+  const { scheduled_at: scheduledAt } = await parseBody(c, z.object({ scheduled_at: date }));
+  if (!scheduledAt || Date.parse(scheduledAt) <= Date.now()) throw new AppError(400, 'scheduled_at: must be in the future', 'VALIDATION');
+  const current = await item(store, c.req.param('id'));
+  if (!['approved', 'scheduled'].includes(current.status)) throw new AppError(409, 'Approve the item before scheduling it');
+  if (!(await store.update('content_items', current.id, { status: 'scheduled', scheduled_at: scheduledAt }, { status: current.status }))) throw new AppError(409, 'The item changed. Reload and try again.');
+  await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'content.scheduled', { type: 'content_item', id: current.id }, { scheduled_at: scheduledAt });
+  return c.json({ item: await item(store, current.id) });
 });
 
-// Content calendar view
 contentRoutes.get('/calendar', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const startDate = c.req.query('start_date');
-  const endDate = c.req.query('end_date');
-  const supabase = getSupabaseClient(c.env);
-
-  let query = supabase
-    .from('content_items')
-    .select('*, content_campaigns(name)')
-    .eq('tenant_id', tenantId)
-    .in('status', ['scheduled', 'published'])
-    .order('scheduled_at', { ascending: true });
-
-  if (startDate) {
-    query = query.gte('scheduled_at', startDate);
-  }
-  if (endDate) {
-    query = query.lte('scheduled_at', endDate);
-  }
-
-  const { data: items } = await query;
-
-  // Group by date
-  const calendar: Record<string, any[]> = {};
-  items?.forEach(item => {
-    const date = item.scheduled_at ? item.scheduled_at.split('T')[0] : 'unscheduled';
-    if (!calendar[date]) calendar[date] = [];
-    calendar[date].push(item);
-  });
-
-  return c.json({ calendar });
+  const { store } = c.get('tenant');
+  const bound = (name: string, fallback: number) => {
+    const value = Date.parse(c.req.query(name) ?? '');
+    return new Date(Number.isNaN(value) ? fallback : value).toISOString();
+  };
+  const start = bound('start', Date.now());
+  const end = bound('end', Date.parse(start) + 30 * 86_400_000);
+  const rows = await store.select('content_items', { where: { scheduled_at: { op: '>=', value: start } }, orderBy: 'scheduled_at', direction: 'asc', limit: 500 });
+  return c.json({ items: await withCampaign(store, rows.filter((row) => row.scheduled_at <= end)) });
 });
-
-export { contentRoutes };

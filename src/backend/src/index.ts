@@ -1,48 +1,60 @@
 import { Hono } from 'hono';
-import type { MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
-import { jwt } from 'hono/jwt';
-import type { AppEnv } from './lib/types';
-import { authRoutes } from './routes/auth';
-import { tenantRoutes } from './routes/tenant';
-import { integrationRoutes } from './routes/integrations';
+import { secureHeaders } from 'hono/secure-headers';
+import { handleQueue, sweep } from './jobs';
+import { AppError } from './lib/http';
+import type { AppEnv, Env, Job } from './lib/types';
 import { agentRoutes } from './routes/agents';
-import { prospectRoutes } from './routes/prospects';
+import { authRoutes } from './routes/auth';
 import { contentRoutes } from './routes/content';
+import { dashboardRoutes } from './routes/dashboard';
+import { integrationRoutes } from './routes/integrations';
+import { operationRoutes, outreachRoutes } from './routes/operations';
+import { prospectRoutes } from './routes/prospects';
+import { tenantRoutes } from './routes/tenant';
+import { webhookRoutes } from './routes/webhooks';
 
-const app = new Hono<AppEnv>();
+export const app = new Hono<AppEnv>();
 
-// CORS middleware
-app.use('*', cors({
-  origin: ['http://localhost:5173', 'https://app.webaura.co.zw'],
-  allowHeaders: ['Content-Type', 'Authorization'],
-  allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  credentials: true,
+app.use('*', secureHeaders());
+app.use('/api/*', cors({
+  // Same-origin in production; APP_URL covers a separately hosted UI and local dev.
+  origin: (origin, c) => (c.env.APP_URL && origin === c.env.APP_URL ? origin : null),
+  allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+  allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 }));
 
-// Health check
-app.get('/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }));
-
-// JWT middleware for protected routes. The secret comes from the request's
-// bindings, so the middleware is created per request. Auth routes handle their
-// own credentials (login/register/refresh) and must stay public.
-const jwtMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
-  if (c.req.path.startsWith('/api/v1/auth')) {
-    return next();
+app.get('/health', async (c) => {
+  try {
+    await c.env.WEBAURA_DB.prepare('SELECT 1 FROM operations LIMIT 1').all();
+    return c.json({ status: 'ok', timestamp: new Date().toISOString() });
+  } catch {
+    return c.json({ status: 'error', reason: 'database unavailable or not migrated' }, 503);
   }
-  const middleware = jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' });
-  return middleware(c, next);
-};
+});
 
-// Apply JWT to protected routes
-app.use('/api/v1/*', jwtMiddleware);
-
-// Routes
 app.route('/api/v1/auth', authRoutes);
 app.route('/api/v1/tenants', tenantRoutes);
 app.route('/api/v1/integrations', integrationRoutes);
 app.route('/api/v1/agents', agentRoutes);
+app.route('/api/v1/outreach', outreachRoutes);
+app.route('/api/v1/operations', operationRoutes);
 app.route('/api/v1/prospects', prospectRoutes);
 app.route('/api/v1/content', contentRoutes);
+app.route('/api/v1/dashboard', dashboardRoutes);
+app.route('/api/v1/webhooks', webhookRoutes);
 
-export default app;
+app.notFound((c) => c.json({ error: 'Not found' }, 404));
+
+app.onError((error, c) => {
+  if (error instanceof AppError) return c.json({ error: error.message, code: error.code }, error.status);
+  const requestId = c.req.header('cf-ray') ?? crypto.randomUUID();
+  console.error(JSON.stringify({ event: 'unhandled_error', request_id: requestId, path: c.req.path, error: error.message, stack: error.stack }));
+  return c.json({ error: 'Something went wrong', request_id: requestId }, 500);
+});
+
+export default {
+  fetch: app.fetch,
+  queue: handleQueue,
+  scheduled: (_controller, env, ctx) => ctx.waitUntil(sweep(env)),
+} satisfies ExportedHandler<Env, Job>;

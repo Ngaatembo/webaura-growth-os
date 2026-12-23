@@ -1,422 +1,127 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { getSupabaseClient } from '../lib/supabase';
-import { encodeBase64, decodeBase64 } from '../lib/base64';
+import { audit } from '../lib/audit';
+import { requireCapability, requireTenant } from '../lib/auth';
+import { encryptToken } from '../lib/crypto';
+import type { Row, TenantStore } from '../lib/d1';
+import { date, id as idField, jsonObject, optionalEmail, required, text } from '../lib/fields';
+import { AppError, parseBody } from '../lib/http';
 import type { AppEnv } from '../lib/types';
 
-const integrationRoutes = new Hono<AppEnv>();
-
-// Validation schemas
-const createIntegrationSchema = z.object({
-  provider: z.string(),
-  providerType: z.enum(['social', 'advertising', 'analytics', 'communication', 'crm', 'other']),
-  name: z.string().min(1).max(255),
-  config: z.record(z.any()),
-});
-
-const connectAccountSchema = z.object({
-  integrationId: z.string().uuid(),
-  accountId: z.string(),
-  accountName: z.string(),
-  accountEmail: z.string().email().optional(),
-  accessToken: z.string(),
-  refreshToken: z.string().optional(),
-  expiresAt: z.string().datetime().optional(),
-  scopes: z.array(z.string()).optional(),
-  metadata: z.record(z.any()).optional(),
-});
-
-// List integrations
-integrationRoutes.get('/', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: integrations } = await supabase
-    .from('integrations')
-    .select('*, connected_accounts(*)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false });
-
-  return c.json({ integrations });
-});
-
-// Get integration
-integrationRoutes.get('/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: integration } = await supabase
-    .from('integrations')
-    .select('*, connected_accounts(*)')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!integration) {
-    return c.json({ error: 'Integration not found' }, 404);
-  }
-
-  return c.json({ integration });
-});
-
-// Create integration
-integrationRoutes.post('/', zValidator('json', createIntegrationSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const { provider, providerType, name, config } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: integration, error } = await supabase
-    .from('integrations')
-    .insert({
-      tenant_id: tenantId,
-      provider,
-      provider_type: providerType,
-      name,
-      config,
-      status: 'disconnected',
-    })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ integration }, 201);
-});
-
-// Update integration
-integrationRoutes.patch('/:id', zValidator('json', z.object({
-  name: z.string().optional(),
-  config: z.record(z.any()).optional(),
-  status: z.enum(['connected', 'disconnected', 'error']).optional(),
-})), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: integration, error } = await supabase
-    .from('integrations')
-    .update(updates)
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ integration });
-});
-
-// Delete integration
-integrationRoutes.delete('/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { error } = await supabase
-    .from('integrations')
-    .delete()
-    .eq('id', id)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ success: true });
-});
-
-// Connect account
-integrationRoutes.post('/accounts', zValidator('json', connectAccountSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const accountData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  // Verify integration belongs to tenant
-  const { data: integration } = await supabase
-    .from('integrations')
-    .select('id')
-    .eq('id', accountData.integrationId)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!integration) {
-    return c.json({ error: 'Integration not found' }, 404);
-  }
-
-  // Encrypt tokens before storage (in production, use proper encryption)
-  const encryptedAccessToken = encodeBase64(accountData.accessToken);
-  const encryptedRefreshToken = accountData.refreshToken
-    ? encodeBase64(accountData.refreshToken)
-    : null;
-
-  const { data: account, error } = await supabase
-    .from('connected_accounts')
-    .insert({
-      tenant_id: tenantId,
-      integration_id: accountData.integrationId,
-      provider: 'manual', // Will be set from integration
-      account_id: accountData.accountId,
-      account_name: accountData.accountName,
-      account_email: accountData.accountEmail,
-      access_token: encryptedAccessToken,
-      refresh_token: encryptedRefreshToken,
-      expires_at: accountData.expiresAt,
-      scopes: accountData.scopes,
-      metadata: accountData.metadata,
-    })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  // Update integration status
-  await supabase
-    .from('integrations')
-    .update({ status: 'connected', last_sync_at: new Date().toISOString() })
-    .eq('id', accountData.integrationId);
-
-  return c.json({ account }, 201);
-});
-
-// List connected accounts
-integrationRoutes.get('/accounts', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: accounts } = await supabase
-    .from('connected_accounts')
-    .select('*, integrations(name, provider, provider_type)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false });
-
-  // Don't return actual tokens
-  const sanitizedAccounts = accounts?.map(a => ({
-    ...a,
-    access_token: '[REDACTED]',
-    refresh_token: a.refresh_token ? '[REDACTED]' : null,
-  })) || [];
-
-  return c.json({ accounts: sanitizedAccounts });
-});
-
-// Disconnect account
-integrationRoutes.delete('/accounts/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: account } = await supabase
-    .from('connected_accounts')
-    .select('integration_id')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!account) {
-    return c.json({ error: 'Account not found' }, 404);
-  }
-
-  const { error } = await supabase
-    .from('connected_accounts')
-    .delete()
-    .eq('id', id)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  // Check if any other accounts exist for this integration
-  const { data: otherAccounts } = await supabase
-    .from('connected_accounts')
-    .select('id')
-    .eq('integration_id', account.integration_id)
-    .limit(1);
-
-  if (!otherAccounts || otherAccounts.length === 0) {
-    await supabase
-      .from('integrations')
-      .update({ status: 'disconnected' })
-      .eq('id', account.integration_id);
-  }
-
-  return c.json({ success: true });
-});
-
-// OAuth initiation endpoint (for platform OAuth flows)
-integrationRoutes.get('/oauth/:provider/authorize', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const provider = c.req.param('provider');
-  const integrationId = c.req.query('integration_id');
-
-  // Build OAuth URL based on provider
-  const oauthConfigs: Record<string, { authUrl: string; scopes: string[] }> = {
-    facebook: {
-      authUrl: 'https://www.facebook.com/v18.0/dialog/oauth',
-      scopes: ['pages_show_list', 'pages_read_engagement', 'instagram_basic', 'instagram_content_publish'],
-    },
-    instagram: {
-      authUrl: 'https://api.instagram.com/oauth/authorize',
-      scopes: ['user_profile', 'user_media'],
-    },
-    google: {
-      authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-      scopes: ['https://www.googleapis.com/auth/analytics.readonly', 'https://www.googleapis.com/auth/webmasters.readonly'],
-    },
-    linkedin: {
-      authUrl: 'https://www.linkedin.com/oauth/v2/authorization',
-      scopes: ['r_liteprofile', 'r_emailaddress', 'w_member_social'],
-    },
-    tiktok: {
-      authUrl: 'https://www.tiktok.com/v2/auth/authorize/',
-      scopes: ['user.info.basic', 'video.upload', 'video.publish'],
-    },
-  };
-
-  const config = oauthConfigs[provider];
-  if (!config) {
-    return c.json({ error: 'Unsupported provider' }, 400);
-  }
-
-  const env = c.env as unknown as Record<string, string | undefined>;
-  const clientId = env[`${provider.toUpperCase()}_CLIENT_ID`];
-  const redirectUri = env[`${provider.toUpperCase()}_REDIRECT_URI`];
-
-  if (!clientId || !redirectUri) {
-    return c.json({ error: 'Provider not configured' }, 500);
-  }
-
-  const state = encodeBase64(JSON.stringify({ tenantId, integrationId }));
-  const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    scope: config.scopes.join(' '),
-    response_type: 'code',
-    state,
-  });
-
-  return c.redirect(`${config.authUrl}?${params.toString()}`);
-});
-
-// OAuth callback
-integrationRoutes.get('/oauth/:provider/callback', async (c) => {
-  const provider = c.req.param('provider');
-  const code = c.req.query('code');
-  const state = c.req.query('state');
-  const error = c.req.query('error');
-
-  if (error) {
-    return c.redirect(`${c.env.APP_URL}/integrations?error=${error}`);
-  }
-
-  if (!code || !state) {
-    return c.redirect(`${c.env.APP_URL}/integrations?error=invalid_callback`);
-  }
-
-  try {
-    const { tenantId, integrationId } = JSON.parse(decodeBase64(state));
-
-    // Exchange code for tokens (provider-specific)
-    const tokenResponse = await exchangeCodeForTokens(provider, code, c.env);
-
-    if (!tokenResponse.success) {
-      return c.redirect(`${c.env.APP_URL}/integrations?error=token_exchange_failed`);
-    }
-
-    // Save connected account
-    const supabase = getSupabaseClient(c.env);
-
-    const encryptedAccessToken = encodeBase64(tokenResponse.accessToken);
-    const encryptedRefreshToken = tokenResponse.refreshToken
-      ? encodeBase64(tokenResponse.refreshToken)
-      : null;
-
-    await supabase
-      .from('connected_accounts')
-      .insert({
-        tenant_id: tenantId,
-        integration_id: integrationId,
-        provider,
-        account_id: tokenResponse.accountId,
-        account_name: tokenResponse.accountName,
-        account_email: tokenResponse.accountEmail,
-        access_token: encryptedAccessToken,
-        refresh_token: encryptedRefreshToken,
-        expires_at: tokenResponse.expiresAt,
-        scopes: tokenResponse.scopes,
-      });
-
-    // Update integration status
-    await supabase
-      .from('integrations')
-      .update({ status: 'connected', last_sync_at: new Date().toISOString() })
-      .eq('id', integrationId);
-
-    return c.redirect(`${c.env.APP_URL}/integrations?success=true`);
-  } catch (err) {
-    return c.redirect(`${c.env.APP_URL}/integrations?error=callback_failed`);
-  }
-});
-
-// Helper function for token exchange (simplified)
-async function exchangeCodeForTokens(provider: string, code: string, env: any) {
-  // This would be implemented per provider with proper API calls
-  // For now, returning mock structure
-  return {
-    success: true,
-    accessToken: 'mock_access_token',
-    refreshToken: 'mock_refresh_token',
-    expiresAt: new Date(Date.now() + 3600000).toISOString(),
-    accountId: 'mock_account_id',
-    accountName: 'Mock Account',
-    accountEmail: 'mock@example.com',
-    scopes: ['basic'],
-  };
+export const integrationRoutes = new Hono<AppEnv>();
+integrationRoutes.use('*', requireTenant);
+
+// Config is readable by every member, so credentials must not end up in it.
+const config = jsonObject.refine(
+  (value) => !Object.keys(value).some((key) => /token|secret|password|api[-_]?key|credential/i.test(key)),
+  'must not contain credentials; use a connected account or a Worker secret',
+);
+
+async function withAccounts(store: TenantStore, integrations: Row[]): Promise<Row[]> {
+  // The store drops token columns from every read.
+  const accounts = await store.select('connected_accounts', { limit: 1000 });
+  return integrations.map((row) => ({ ...row, connected_accounts: accounts.filter((account) => account.integration_id === row.id) }));
 }
 
-export { integrationRoutes };
+async function load(store: TenantStore, id: string): Promise<Row> {
+  const integration = await store.get('integrations', id);
+  if (!integration) throw new AppError(404, 'Integration not found');
+  return (await withAccounts(store, [integration]))[0];
+}
+
+integrationRoutes.get('/', async (c) => {
+  const { store } = c.get('tenant');
+  return c.json({ integrations: await withAccounts(store, await store.select('integrations')) });
+});
+
+integrationRoutes.post('/', requireCapability('integrations.manage'), async (c) => {
+  const { store, id: tenantId } = c.get('tenant');
+  const input = await parseBody(
+    c,
+    z.object({ provider: required(50).transform((value) => value.toLowerCase()), provider_type: z.enum(['social', 'advertising', 'analytics', 'communication', 'crm', 'other']), name: required(255), config: config.default({}) }),
+  );
+  if (await store.selectOne('integrations', { provider: input.provider })) throw new AppError(409, 'This integration already exists');
+  const id = await store.insert('integrations', { ...input, status: 'disconnected' });
+  await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'integration.created', { type: 'integration', id }, { provider: input.provider });
+  return c.json({ integration: await load(store, id) }, 201);
+});
+
+integrationRoutes.get('/accounts', async (c) => c.json({ accounts: await c.get('tenant').store.select('connected_accounts') }));
+
+integrationRoutes.post('/accounts', requireCapability('integrations.manage'), async (c) => {
+  const { store, id: tenantId } = c.get('tenant');
+  const input = await parseBody(
+    c,
+    z.object({
+      integration_id: idField,
+      account_id: required(255),
+      account_name: required(255),
+      account_email: optionalEmail,
+      access_token: required(8192),
+      refresh_token: text(8192),
+      expires_at: date,
+      scopes: z.array(z.string().max(255)).max(100).optional(),
+      metadata: config.optional(),
+    }),
+  );
+  const integration = await store.get('integrations', input.integration_id);
+  if (!integration) throw new AppError(404, 'Integration not found');
+  const id = crypto.randomUUID();
+  const seal = (token: string, column: string) => encryptToken(c.env.TOKEN_ENCRYPTION_KEY, token, `${tenantId}:${id}:${column}`);
+  await store.batch([
+    store.insertStatement(
+      'connected_accounts',
+      {
+        ...input,
+        provider: integration.provider,
+        access_token: await seal(input.access_token, 'access_token'),
+        refresh_token: input.refresh_token ? await seal(input.refresh_token, 'refresh_token') : null,
+      },
+      id,
+    ),
+    store.updateStatement('integrations', integration.id, { status: 'connected' }),
+  ]);
+  await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'integration.account_connected', { type: 'connected_account', id }, { provider: integration.provider });
+  return c.json({ account: await store.get('connected_accounts', id) }, 201);
+});
+
+integrationRoutes.delete('/accounts/:id', requireCapability('integrations.manage'), async (c) => {
+  const { store, id: tenantId } = c.get('tenant');
+  const account = await store.get('connected_accounts', c.req.param('id'));
+  if (!account) throw new AppError(404, 'Account not found');
+  await store.remove('connected_accounts', account.id);
+  if (account.integration_id && !(await store.count('connected_accounts', { integration_id: account.integration_id }))) {
+    await store.update('integrations', account.integration_id, { status: 'disconnected' });
+  }
+  await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'integration.account_removed', { type: 'connected_account', id: account.id });
+  return c.json({ success: true });
+});
+
+// The previous version stored made-up tokens here. Until a real, signed and
+// single-use OAuth flow exists, say so.
+integrationRoutes.all('/oauth/*', () => {
+  throw new AppError(501, 'Connecting accounts through the provider is not available yet', 'NOT_IMPLEMENTED');
+});
+
+integrationRoutes.get('/:id', async (c) => c.json({ integration: await load(c.get('tenant').store, c.req.param('id')) }));
+
+// Connection status follows real accounts, so it cannot be set by hand.
+integrationRoutes.patch('/:id', requireCapability('integrations.manage'), async (c) => {
+  const { store, id: tenantId } = c.get('tenant');
+  const input = await parseBody(c, z.object({ name: required(255).optional(), config: config.optional() }));
+  if (!(await store.update('integrations', c.req.param('id'), input))) throw new AppError(404, 'Integration not found');
+  await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'integration.updated', { type: 'integration', id: c.req.param('id') }, { fields: Object.keys(input) });
+  return c.json({ integration: await load(store, c.req.param('id')) });
+});
+
+integrationRoutes.delete('/:id', requireCapability('integrations.manage'), async (c) => {
+  const { store, id: tenantId } = c.get('tenant');
+  if (!(await store.remove('integrations', c.req.param('id')))) throw new AppError(404, 'Integration not found');
+  await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'integration.deleted', { type: 'integration', id: c.req.param('id') });
+  return c.json({ success: true });
+});
+
+integrationRoutes.post('/:id/sync', requireCapability('integrations.manage'), async (c) => {
+  await load(c.get('tenant').store, c.req.param('id'));
+  throw new AppError(501, 'Syncing is not available yet', 'NOT_IMPLEMENTED');
+});

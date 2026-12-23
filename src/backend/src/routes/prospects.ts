@@ -1,382 +1,169 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { getSupabaseClient } from '../lib/supabase';
+import { audit } from '../lib/audit';
+import { requireCapability, requireTenant } from '../lib/auth';
+import { dbErrorIncludes, now, type Row, type TenantStore } from '../lib/d1';
+import { jsonObject, money, optionalEmail, optionalId, id as idField, phone, required, text, url } from '../lib/fields';
+import { AppError, filterParam, pagination, parseBody } from '../lib/http';
+import { summarizeProspects } from '../lib/pipeline';
 import type { AppEnv } from '../lib/types';
 
-const prospectRoutes = new Hono<AppEnv>();
+export const prospectRoutes = new Hono<AppEnv>();
+prospectRoutes.use('*', requireTenant);
 
-// Validation schemas
-const createProspectSchema = z.object({
-  name: z.string().min(1).max(255),
-  company: z.string().optional(),
-  website: z.string().url().optional().or(z.literal('')),
-  industry: z.string().optional(),
-  source: z.string().optional(),
-  leadScore: z.number().int().min(0).max(100).optional(),
-  estimatedValue: z.number().optional(),
-  notes: z.string().optional(),
-  metadata: z.record(z.any()).optional(),
-});
+const STATUSES = ['new', 'contacted', 'qualified', 'not_interested', 'customer'] as const;
+const prospectFields = {
+  company: text(255),
+  website: url,
+  industry: text(255),
+  source: text(255),
+  status: z.enum(STATUSES).optional(),
+  lead_score: z.coerce.number().int().min(0).max(100).optional(),
+  estimated_value: money,
+  notes: text(10_000),
+  metadata: jsonObject.optional(),
+};
+const contactFields = { prospect_id: optionalId, email: optionalEmail, phone, position: text(255), notes: text(10_000) };
 
-const updateProspectSchema = z.object({
-  name: z.string().min(1).max(255).optional(),
-  company: z.string().optional(),
-  website: z.string().url().optional().or(z.literal('')),
-  industry: z.string().optional(),
-  source: z.string().optional(),
-  status: z.enum(['new', 'contacted', 'qualified', 'not_interested', 'customer']).optional(),
-  leadScore: z.number().int().min(0).max(100).optional(),
-  estimatedValue: z.number().optional(),
-  notes: z.string().optional(),
-  metadata: z.record(z.any()).optional(),
-});
+// The database rejects references to another tenant's rows; say so as a 404.
+async function linked<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    if (dbErrorIncludes(error, 'CROSS_TENANT_REFERENCE') || dbErrorIncludes(error, 'FOREIGN KEY')) throw new AppError(404, 'Linked record not found');
+    throw error;
+  }
+}
 
-const createContactSchema = z.object({
-  prospectId: z.string().uuid().optional(),
-  firstName: z.string().min(1),
-  lastName: z.string().min(1),
-  email: z.string().email().optional(),
-  phone: z.string().optional(),
-  position: z.string().optional(),
-  notes: z.string().optional(),
-});
+async function withContacts(store: TenantStore, prospects: Row[]): Promise<Row[]> {
+  if (!prospects.length) return [];
+  const contacts = await store.select('contacts', { where: { prospect_id: { op: 'in', value: prospects.map((row) => row.id) } }, direction: 'asc', limit: 1000 });
+  return prospects.map((prospect) => ({ ...prospect, contacts: contacts.filter((contact) => contact.prospect_id === prospect.id) }));
+}
 
-const createConversationSchema = z.object({
-  prospectId: z.string().uuid().optional(),
-  contactId: z.string().uuid().optional(),
-  channel: z.string(),
-  subject: z.string().optional(),
-});
-
-const createMessageSchema = z.object({
-  conversationId: z.string().uuid(),
-  type: z.enum(['inbound', 'outbound']),
-  direction: z.enum(['incoming', 'outgoing']),
-  content: z.string().min(1),
-  metadata: z.record(z.any()).optional(),
-});
-
-// List prospects
 prospectRoutes.get('/', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const supabase = getSupabaseClient(c.env);
-  const status = c.req.query('status');
-  const limit = parseInt(c.req.query('limit') || '50');
-  const offset = parseInt(c.req.query('offset') || '0');
-
-  let query = supabase
-    .from('prospects')
-    .select('*, contacts(*)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-
-  if (status) {
-    query = query.eq('status', status);
-  }
-
-  const { data: prospects } = await query;
-
-  return c.json({ prospects });
+  const { store } = c.get('tenant');
+  const status = filterParam(c, 'status');
+  const search = (c.req.query('search') ?? '').trim().slice(0, 100);
+  const prospects = await store.select('prospects', { ...pagination(c), where: { status }, search: { columns: ['name', 'company', 'industry'], text: search } });
+  return c.json({ prospects: await withContacts(store, prospects), total: await store.count('prospects', { status }) });
 });
 
-// Get prospect
-prospectRoutes.get('/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: prospect } = await supabase
-    .from('prospects')
-    .select('*, contacts(*), conversations(*, messages(*))')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!prospect) {
-    return c.json({ error: 'Prospect not found' }, 404);
-  }
-
-  return c.json({ prospect });
-});
-
-// Create prospect
-prospectRoutes.post('/', zValidator('json', createProspectSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const prospectData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: prospect, error } = await supabase
-    .from('prospects')
-    .insert({ ...prospectData, tenant_id: tenantId })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
+prospectRoutes.post('/', requireCapability('crm.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const input = await parseBody(c, z.object({ name: required(255), ...prospectFields }));
+  const id = await store.insert('prospects', input);
+  const [prospect] = await withContacts(store, [(await store.get('prospects', id))!]);
   return c.json({ prospect }, 201);
 });
 
-// Update prospect
-prospectRoutes.patch('/:id', zValidator('json', updateProspectSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
+prospectRoutes.get('/pipeline/summary', async (c) => {
+  const { store } = c.get('tenant');
+  const rows: Row[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const page = await store.select('prospects', { limit: 1000, offset });
+    rows.push(...page);
+    if (page.length < 1000) break;
   }
+  return c.json({ summary: summarizeProspects(rows) });
+});
 
-  const id = c.req.param('id');
-  const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
+prospectRoutes.get('/contacts', async (c) => {
+  const where = { prospect_id: filterParam(c, 'prospectId') ?? filterParam(c, 'prospect_id') };
+  return c.json({ contacts: await c.get('tenant').store.select('contacts', { ...pagination(c), where }) });
+});
 
-  const { data: prospect, error } = await supabase
-    .from('prospects')
-    .update(updates)
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .select()
-    .single();
+prospectRoutes.post('/contacts', requireCapability('crm.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const input = await parseBody(c, z.object({ first_name: required(100), last_name: required(100), ...contactFields }));
+  const id = await linked(store.insert('contacts', input));
+  return c.json({ contact: await store.get('contacts', id) }, 201);
+});
 
-  if (error) {
-    return c.json({ error: error.message }, 400);
+prospectRoutes.patch('/contacts/:id', requireCapability('crm.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const contact = await store.get('contacts', c.req.param('id'));
+  if (!contact) throw new AppError(404, 'Contact not found');
+  const input = await parseBody(c, z.object({ first_name: required(100).optional(), last_name: required(100).optional(), ...contactFields }));
+  // Consent was given for a number, not a person. A new number needs its own.
+  const newPhone = input.phone !== undefined && input.phone !== contact.phone;
+  await linked(store.update('contacts', contact.id, { ...input, ...(newPhone ? { whatsapp_opt_in_at: null, whatsapp_opt_in_source: null } : {}) }));
+  return c.json({ contact: await store.get('contacts', contact.id) });
+});
+
+// Consent changes are separate from ordinary edits so each one is recorded.
+prospectRoutes.post('/contacts/:id/consent', requireCapability('crm.write'), async (c) => {
+  const { store, id: tenantId, can } = c.get('tenant');
+  const input = await parseBody(c, z.object({ whatsapp_opt_in: z.boolean().optional(), source: text(500), do_not_contact: z.boolean().optional() }));
+  const contact = await store.get('contacts', c.req.param('id'));
+  if (!contact) throw new AppError(404, 'Contact not found');
+  if (input.whatsapp_opt_in && !contact.phone) throw new AppError(400, 'Add a phone number first', 'VALIDATION');
+  if (input.whatsapp_opt_in && !input.source) throw new AppError(400, 'source: say how and when the contact agreed', 'VALIDATION');
+  if (input.do_not_contact === false && !can('approve')) throw new AppError(403, 'Insufficient permissions');
+  const change: Row = {};
+  if (input.whatsapp_opt_in !== undefined) {
+    change.whatsapp_opt_in_at = input.whatsapp_opt_in ? now() : null;
+    change.whatsapp_opt_in_source = input.whatsapp_opt_in ? input.source : null;
   }
+  if (input.do_not_contact !== undefined) change.do_not_contact_at = input.do_not_contact ? now() : null;
+  if (!Object.keys(change).length) throw new AppError(400, 'Nothing to change', 'VALIDATION');
+  await store.update('contacts', contact.id, change);
+  await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'contact.consent_changed', { type: 'contact', id: contact.id }, input);
+  return c.json({ contact: await store.get('contacts', contact.id) });
+});
 
+prospectRoutes.get('/conversations', async (c) => {
+  const where = { status: filterParam(c, 'status'), prospect_id: filterParam(c, 'prospectId') ?? filterParam(c, 'prospect_id') };
+  return c.json({ conversations: await c.get('tenant').store.select('conversations', { ...pagination(c), where }) });
+});
+
+prospectRoutes.post('/conversations', requireCapability('crm.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const input = await parseBody(c, z.object({ prospect_id: optionalId, contact_id: optionalId, channel: required(50), subject: text(255) }));
+  const id = await linked(store.insert('conversations', input));
+  return c.json({ conversation: await store.get('conversations', id) }, 201);
+});
+
+prospectRoutes.get('/conversations/:id', async (c) => {
+  const { store } = c.get('tenant');
+  const conversation = await store.get('conversations', c.req.param('id'));
+  if (!conversation) throw new AppError(404, 'Conversation not found');
+  return c.json({ conversation: { ...conversation, messages: await store.select('messages', { where: { conversation_id: conversation.id }, direction: 'asc', limit: 500 }) } });
+});
+
+// Records a message that happened elsewhere (a call, an email). It sends nothing,
+// and it cannot touch WhatsApp threads: a hand-typed "reply" there would fake the
+// 24-hour window that decides whether free text may be sent.
+prospectRoutes.post('/messages', requireCapability('crm.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const input = await parseBody(c, z.object({ conversation_id: idField, direction: z.enum(['incoming', 'outgoing']), content: required(10_000), metadata: jsonObject.optional() }));
+  const conversation = await store.get('conversations', input.conversation_id);
+  if (!conversation) throw new AppError(404, 'Conversation not found');
+  if (conversation.channel.toLowerCase() === 'whatsapp') throw new AppError(409, 'WhatsApp messages are recorded automatically');
+  const id = await store.insert('messages', { ...input, type: input.direction === 'incoming' ? 'inbound' : 'outbound' });
+  return c.json({ message: await store.get('messages', id) }, 201);
+});
+
+prospectRoutes.get('/:id', async (c) => {
+  const { store } = c.get('tenant');
+  const found = await store.get('prospects', c.req.param('id'));
+  if (!found) throw new AppError(404, 'Prospect not found');
+  const [prospect] = await withContacts(store, [found]);
   return c.json({ prospect });
 });
 
-// Delete prospect
-prospectRoutes.delete('/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
+prospectRoutes.patch('/:id', requireCapability('crm.write'), async (c) => {
+  const { store } = c.get('tenant');
+  const input = await parseBody(c, z.object({ name: required(255).optional(), ...prospectFields }));
+  if (!(await store.update('prospects', c.req.param('id'), input))) throw new AppError(404, 'Prospect not found');
+  const [prospect] = await withContacts(store, [(await store.get('prospects', c.req.param('id')))!]);
+  return c.json({ prospect });
+});
 
+prospectRoutes.delete('/:id', requireCapability('crm.delete'), async (c) => {
+  const { store, id: tenantId } = c.get('tenant');
   const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { error } = await supabase
-    .from('prospects')
-    .delete()
-    .eq('id', id)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
+  if (!(await store.remove('prospects', id))) throw new AppError(404, 'Prospect not found');
+  await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'prospect.deleted', { type: 'prospect', id });
   return c.json({ success: true });
 });
-
-// List contacts
-prospectRoutes.get('/contacts', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const prospectId = c.req.query('prospect_id');
-  const supabase = getSupabaseClient(c.env);
-
-  let query = supabase
-    .from('contacts')
-    .select('*, prospects(name, company)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false });
-
-  if (prospectId) {
-    query = query.eq('prospect_id', prospectId);
-  }
-
-  const { data: contacts } = await query;
-
-  return c.json({ contacts });
-});
-
-// Create contact
-prospectRoutes.post('/contacts', zValidator('json', createContactSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const contactData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: contact, error } = await supabase
-    .from('contacts')
-    .insert({ ...contactData, tenant_id: tenantId })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ contact }, 201);
-});
-
-// List conversations
-prospectRoutes.get('/conversations', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const prospectId = c.req.query('prospect_id');
-  const supabase = getSupabaseClient(c.env);
-
-  let query = supabase
-    .from('conversations')
-    .select('*, prospects(name, company), contacts(first_name, last_name)')
-    .eq('tenant_id', tenantId)
-    .order('updated_at', { ascending: false });
-
-  if (prospectId) {
-    query = query.eq('prospect_id', prospectId);
-  }
-
-  const { data: conversations } = await query;
-
-  return c.json({ conversations });
-});
-
-// Create conversation
-prospectRoutes.post('/conversations', zValidator('json', createConversationSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const conversationData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: conversation, error } = await supabase
-    .from('conversations')
-    .insert({ ...conversationData, tenant_id: tenantId })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ conversation }, 201);
-});
-
-// Get conversation with messages
-prospectRoutes.get('/conversations/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: conversation } = await supabase
-    .from('conversations')
-    .select('*, messages(*), prospects(name, company), contacts(first_name, last_name)')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!conversation) {
-    return c.json({ error: 'Conversation not found' }, 404);
-  }
-
-  return c.json({ conversation });
-});
-
-// Send message
-prospectRoutes.post('/messages', zValidator('json', createMessageSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const messageData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  // Verify conversation belongs to tenant
-  const { data: conversation } = await supabase
-    .from('conversations')
-    .select('id')
-    .eq('id', messageData.conversationId)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!conversation) {
-    return c.json({ error: 'Conversation not found' }, 404);
-  }
-
-  const { data: message, error } = await supabase
-    .from('messages')
-    .insert({ ...messageData, tenant_id: tenantId })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  // Update conversation timestamp
-  await supabase
-    .from('conversations')
-    .update({ updated_at: new Date().toISOString() })
-    .eq('id', messageData.conversationId);
-
-  return c.json({ message }, 201);
-});
-
-// Sales pipeline summary
-prospectRoutes.get('/pipeline/summary', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: prospects } = await supabase
-    .from('prospects')
-    .select('status, lead_score, estimated_value')
-    .eq('tenant_id', tenantId);
-
-  const summary = {
-    new: 0,
-    contacted: 0,
-    qualified: 0,
-    not_interested: 0,
-    customer: 0,
-    totalValue: 0,
-    qualifiedValue: 0,
-  };
-
-  prospects?.forEach(p => {
-    summary[p.status as keyof typeof summary]++;
-    if (p.estimated_value) {
-      summary.totalValue += p.estimated_value;
-      if (p.status === 'qualified' || p.status === 'customer') {
-        summary.qualifiedValue += p.estimated_value;
-      }
-    }
-  });
-
-  return c.json({ summary });
-});
-
-export { prospectRoutes };

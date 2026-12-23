@@ -1,368 +1,197 @@
-import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { getSupabaseClient } from '../lib/supabase';
+import { audit, type Actor } from '../lib/audit';
+import { requireCapability, requireTenant, requireUser } from '../lib/auth';
+import { dbErrorIncludes, now, type Row } from '../lib/d1';
+import { email, required, text, url } from '../lib/fields';
+import { AppError, pagination, parseBody } from '../lib/http';
 import type { AppEnv } from '../lib/types';
+import { currentPeriod, ensureBudgets } from '../services/model-router';
+import { createTenantStatements } from './auth';
 
-const tenantRoutes = new Hono<AppEnv>();
+export const tenantRoutes = new Hono<AppEnv>();
 
-// Validation schemas
-const createTenantSchema = z.object({
-  name: z.string().min(1).max(255),
-  slug: z.string().min(1).max(100).regex(/^[a-z0-9-]+$/),
-  businessType: z.string().optional(),
-  industry: z.string().optional(),
-  website: z.string().url().optional().or(z.literal('')),
+const actor = (c: Context<AppEnv>): Actor => ({ type: 'user', id: c.get('user').id });
+const INVITABLE = ['admin', 'manager', 'employee', 'approver'] as const;
+
+// Creating another workspace needs a login but no current workspace.
+tenantRoutes.post('/', requireUser, async (c) => {
+  const user = c.get('user');
+  if (!user.isPlatformAdmin) throw new AppError(403, 'Insufficient permissions');
+  const input = await parseBody(
+    c,
+    z.object({ name: required(255), slug: z.string().min(2).max(60).regex(/^[a-z0-9][a-z0-9-]*$/), business_type: text(100), industry: text(255), website: url }),
+  );
+  const tenantId = crypto.randomUUID();
+  try {
+    await c.env.WEBAURA_DB.batch(createTenantStatements(c.env.WEBAURA_DB, tenantId, input, user.id));
+  } catch (error) {
+    if (dbErrorIncludes(error, 'UNIQUE')) throw new AppError(409, 'That workspace address is taken');
+    throw error;
+  }
+  return c.json({ tenant: await loadTenant(c.env.WEBAURA_DB, tenantId) }, 201);
 });
 
-const updateTenantSchema = z.object({
-  name: z.string().min(1).max(255).optional(),
-  businessType: z.string().optional(),
-  industry: z.string().optional(),
-  website: z.string().url().optional().or(z.literal('')),
-  logoUrl: z.string().url().optional().or(z.literal('')),
-});
-
-const inviteMemberSchema = z.object({
-  email: z.string().email(),
-  role: z.enum(['admin', 'manager', 'employee', 'approver']),
-});
-
-const updateMemberSchema = z.object({
-  role: z.enum(['admin', 'manager', 'employee', 'approver']).optional(),
-  status: z.enum(['active', 'inactive']).optional(),
-});
-
-const businessProfileSchema = z.object({
-  name: z.string().min(1).max(255),
-  description: z.string().optional(),
-  industry: z.string().optional(),
-  website: z.string().url().optional().or(z.literal('')),
-  phone: z.string().optional(),
-  address: z.string().optional(),
-  brandVoice: z.string().optional(),
-  targetCustomers: z.array(z.string()).optional(),
-  marketingGoals: z.array(z.string()).optional(),
-});
-
-// Get current tenant
-tenantRoutes.get('/', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: tenant, error } = await supabase
-    .from('tenants')
-    .select('*')
-    .eq('id', tenantId)
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 404);
-  }
-
-  // Get business profile
-  const { data: businessProfile } = await supabase
-    .from('business_profiles')
-    .select('*')
-    .eq('tenant_id', tenantId)
-    .single();
-
-  // Get memberships
-  const { data: memberships } = await supabase
-    .from('memberships')
-    .select('*, users(id, email, first_name, last_name, avatar_url)')
-    .eq('tenant_id', tenantId)
-    .eq('status', 'active');
-
-  return c.json({
-    tenant,
-    businessProfile,
-    members: memberships?.map(m => ({
-      id: m.id,
-      role: m.role,
-      status: m.status,
-      user: m.users,
-    })),
-  });
-});
-
-// Create new tenant (platform admin only)
-tenantRoutes.post('/', zValidator('json', createTenantSchema), async (c) => {
-  const payload = c.get('jwtPayload');
-  if (payload?.role !== 'platform_admin') {
-    return c.json({ error: 'Unauthorized' }, 403);
-  }
-
-  const { name, slug, businessType, industry, website } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  // Check slug availability
-  const { data: existing } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', slug)
-    .single();
-
-  if (existing) {
-    return c.json({ error: 'Slug already taken' }, 400);
-  }
-
-  const { data: tenant, error } = await supabase
-    .from('tenants')
-    .insert({
-      name,
-      slug,
-      business_type: businessType,
-      industry,
-      website,
-    })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ tenant }, 201);
-});
-
-// Update tenant
-tenantRoutes.patch('/', zValidator('json', updateTenantSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: tenant, error } = await supabase
-    .from('tenants')
-    .update(updates)
-    .eq('id', tenantId)
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ tenant });
-});
-
-// Invite member
-tenantRoutes.post('/members', zValidator('json', inviteMemberSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  const userId = c.get('jwtPayload')?.sub;
-  const userRole = c.get('jwtPayload')?.role;
-
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  // Check permissions - only owner/admin can invite
-  if (!['owner', 'admin'].includes(userRole)) {
-    return c.json({ error: 'Insufficient permissions' }, 403);
-  }
-
-  const { email, role } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  // Find user by email
-  const { data: users } = await supabase.auth.admin.listUsers();
-  const user = users.users.find(u => u.email === email);
-
-  if (!user) {
-    return c.json({ error: 'User not found' }, 404);
-  }
-
-  // Check if already a member
-  const { data: existing } = await supabase
-    .from('memberships')
-    .select('id')
-    .eq('tenant_id', tenantId)
-    .eq('user_id', user.id)
-    .single();
-
-  if (existing) {
-    return c.json({ error: 'User is already a member' }, 400);
-  }
-
-  const { data: membership, error } = await supabase
-    .from('memberships')
-    .insert({
-      tenant_id: tenantId,
-      user_id: user.id,
-      role,
-      status: 'pending',
-    })
-    .select('*, users(id, email, first_name, last_name, avatar_url)')
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ membership }, 201);
-});
-
-// List members
-tenantRoutes.get('/members', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: memberships } = await supabase
-    .from('memberships')
-    .select('*, users(id, email, first_name, last_name, avatar_url)')
-    .eq('tenant_id', tenantId);
-
-  return c.json({
-    members: memberships?.map(m => ({
-      id: m.id,
-      role: m.role,
-      status: m.status,
-      user: m.users,
-    })),
-  });
-});
-
-// Update member
-tenantRoutes.patch('/members/:memberId', zValidator('json', updateMemberSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  const userId = c.get('jwtPayload')?.sub;
-  const userRole = c.get('jwtPayload')?.role;
-
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  if (!['owner', 'admin'].includes(userRole)) {
-    return c.json({ error: 'Insufficient permissions' }, 403);
-  }
-
-  const memberId = c.req.param('memberId');
-  const updates = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: membership, error } = await supabase
-    .from('memberships')
-    .update(updates)
-    .eq('id', memberId)
-    .eq('tenant_id', tenantId)
-    .select('*, users(id, email, first_name, last_name, avatar_url)')
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ membership });
-});
-
-// Remove member
-tenantRoutes.delete('/members/:memberId', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  const userId = c.get('jwtPayload')?.sub;
-  const userRole = c.get('jwtPayload')?.role;
-
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  if (!['owner', 'admin'].includes(userRole)) {
-    return c.json({ error: 'Insufficient permissions' }, 403);
-  }
-
-  const memberId = c.req.param('memberId');
-  const supabase = getSupabaseClient(c.env);
-
-  // Prevent removing self if owner
-  const { data: membership } = await supabase
-    .from('memberships')
-    .select('user_id, role')
-    .eq('id', memberId)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (membership?.user_id === userId && membership?.role === 'owner') {
-    return c.json({ error: 'Cannot remove yourself as owner' }, 400);
-  }
-
-  const { error } = await supabase
-    .from('memberships')
-    .delete()
-    .eq('id', memberId)
-    .eq('tenant_id', tenantId);
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
+// What this workspace may spend on AI is the platform's decision, not the tenant's.
+tenantRoutes.put('/:tenantId/ai-budget', requireUser, async (c) => {
+  const user = c.get('user');
+  if (!user.isPlatformAdmin) throw new AppError(403, 'Insufficient permissions');
+  const tenantId = c.req.param('tenantId');
+  const { monthly_usd: usd } = await parseBody(c, z.object({ monthly_usd: z.number().min(0).max(100_000).nullable() }));
+  const db = c.env.WEBAURA_DB;
+  const micro = usd === null ? null : Math.round(usd * 1_000_000);
+  const result = await db.prepare('UPDATE tenants SET ai_monthly_budget_micro_usd = ?, updated_at = ? WHERE id = ?').bind(micro, now(), tenantId).run();
+  if (!result.meta.changes) throw new AppError(404, 'Tenant not found');
+  await audit(db, tenantId, actor(c), 'tenant.ai_budget_changed', { type: 'tenant', id: tenantId }, { monthly_usd: usd });
   return c.json({ success: true });
 });
 
-// Business profile
+tenantRoutes.use('*', requireTenant);
+
+const loadTenant = (db: D1Database, id: string) =>
+  db.prepare('SELECT id, name, slug, business_type, industry, website, logo_url, created_at, updated_at FROM tenants WHERE id = ?').bind(id).first();
+
+async function loadMembers(db: D1Database, tenantId: string) {
+  const { results } = await db
+    .prepare(
+      `SELECT m.id, m.role, m.status, m.created_at, u.id AS user_id, u.email, u.first_name, u.last_name, u.avatar_url
+       FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = ? ORDER BY m.created_at, m.id`,
+    )
+    .bind(tenantId)
+    .all<Row>();
+  return results.map(({ user_id, email: address, first_name, last_name, avatar_url, ...member }) => ({
+    ...member,
+    user: { id: user_id, email: address, first_name, last_name, avatar_url },
+  }));
+}
+
+tenantRoutes.get('/', async (c) => {
+  const { id, store } = c.get('tenant');
+  const db = c.env.WEBAURA_DB;
+  const [tenant, [businessProfile], members] = await Promise.all([loadTenant(db, id), store.select('business_profiles', { limit: 1 }), loadMembers(db, id)]);
+  return c.json({ tenant, businessProfile: businessProfile ?? null, members });
+});
+
+tenantRoutes.patch('/', requireCapability('tenant.manage'), async (c) => {
+  const { id } = c.get('tenant');
+  const input = await parseBody(
+    c,
+    z.object({ name: required(255).optional(), business_type: required(100).optional(), industry: text(255), website: url, logo_url: url }),
+  );
+  const entries = Object.entries(input).filter(([, value]) => value !== undefined);
+  if (entries.length) {
+    // Column names come from the schema above, never from the request.
+    await c.env.WEBAURA_DB.prepare(`UPDATE tenants SET ${entries.map(([name]) => `${name} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
+      .bind(...entries.map(([, value]) => value), now(), id)
+      .run();
+    await audit(c.env.WEBAURA_DB, id, actor(c), 'tenant.updated', { type: 'tenant', id }, { fields: entries.map(([name]) => name) });
+  }
+  return c.json({ tenant: await loadTenant(c.env.WEBAURA_DB, id) });
+});
+
+tenantRoutes.get('/members', async (c) => c.json({ members: await loadMembers(c.env.WEBAURA_DB, c.get('tenant').id) }));
+
+tenantRoutes.post('/members', requireCapability('members.manage'), async (c) => {
+  const { store, id, role } = c.get('tenant');
+  const input = await parseBody(c, z.object({ email, role: z.enum(INVITABLE) }));
+  if (input.role === 'admin' && role !== 'owner') throw new AppError(403, 'Only an owner can add an admin');
+  const user = await c.env.WEBAURA_DB.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(input.email).first<{ id: string }>();
+  if (!user) throw new AppError(404, 'No account uses this email yet. Ask them to register first.');
+  let memberId: string;
+  try {
+    memberId = await store.insert('memberships', { user_id: user.id, role: input.role, status: 'pending' });
+  } catch (error) {
+    if (dbErrorIncludes(error, 'UNIQUE')) throw new AppError(409, 'Already a member or invited');
+    throw error;
+  }
+  await audit(c.env.WEBAURA_DB, id, actor(c), 'member.invited', { type: 'membership', id: memberId }, { role: input.role });
+  return c.json({ member: await store.get('memberships', memberId) }, 201);
+});
+
+async function manageableMember(c: Context<AppEnv>, memberId: string): Promise<Row> {
+  const { store, role } = c.get('tenant');
+  const member = await store.get('memberships', memberId);
+  if (!member) throw new AppError(404, 'Member not found');
+  if (member.user_id === c.get('user').id) throw new AppError(403, 'You cannot change your own membership');
+  if (member.role === 'owner') throw new AppError(403, 'The owner cannot be changed here');
+  if (member.role === 'admin' && role !== 'owner') throw new AppError(403, 'Only an owner can change an admin');
+  return member;
+}
+
+tenantRoutes.patch('/members/:id', requireCapability('members.manage'), async (c) => {
+  const { store, id, role } = c.get('tenant');
+  const input = await parseBody(c, z.object({ role: z.enum(INVITABLE).optional(), status: z.enum(['active', 'inactive']).optional() }));
+  const member = await manageableMember(c, c.req.param('id'));
+  if (input.role === 'admin' && role !== 'owner') throw new AppError(403, 'Only an owner can add an admin');
+  // Joining is the invited person's decision.
+  if (member.status === 'pending' && input.status === 'active') throw new AppError(409, 'The invitation has not been accepted yet');
+  if (!(await store.update('memberships', member.id, input, { role: member.role, status: member.status }))) throw new AppError(409, 'The member changed. Reload and try again.');
+  await audit(c.env.WEBAURA_DB, id, actor(c), 'member.updated', { type: 'membership', id: member.id }, { from: { role: member.role, status: member.status }, to: input });
+  return c.json({ member: await store.get('memberships', member.id) });
+});
+
+tenantRoutes.delete('/members/:id', requireCapability('members.manage'), async (c) => {
+  const { store, id } = c.get('tenant');
+  const member = await manageableMember(c, c.req.param('id'));
+  await store.remove('memberships', member.id);
+  await audit(c.env.WEBAURA_DB, id, actor(c), 'member.removed', { type: 'membership', id: member.id }, { user_id: member.user_id, role: member.role });
+  return c.json({ success: true });
+});
+
 tenantRoutes.get('/business-profile', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: profile } = await supabase
-    .from('business_profiles')
-    .select('*')
-    .eq('tenant_id', tenantId)
-    .single();
-
-  return c.json({ profile });
+  const [profile] = await c.get('tenant').store.select('business_profiles', { limit: 1 });
+  return c.json({ profile: profile ?? null });
 });
 
-tenantRoutes.post('/business-profile', zValidator('json', businessProfileSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
+const list = z.array(z.string().trim().max(500)).max(50).nullish();
+
+tenantRoutes.post('/business-profile', requireCapability('tenant.manage'), async (c) => {
+  const { store, id } = c.get('tenant');
+  const input = await parseBody(
+    c,
+    z.object({
+      name: required(255).optional(),
+      description: text(5000),
+      industry: text(255),
+      website: url,
+      phone: text(50),
+      address: text(500),
+      logo_url: url,
+      brand_voice: text(2000),
+      target_customers: list,
+      marketing_goals: list,
+    }),
+  );
+  const [existing] = await store.select('business_profiles', { limit: 1 });
+  let profileId = existing?.id;
+  if (existing) await store.update('business_profiles', existing.id, input);
+  else {
+    if (!input.name) throw new AppError(400, 'name: Required', 'VALIDATION');
+    profileId = await store.insert('business_profiles', input);
   }
-
-  const profileData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: existing } = await supabase
-    .from('business_profiles')
-    .select('id')
-    .eq('tenant_id', tenantId)
-    .single();
-
-  let profile;
-  if (existing) {
-    const { data, error } = await supabase
-      .from('business_profiles')
-      .update(profileData)
-      .eq('tenant_id', tenantId)
-      .select()
-      .single();
-    if (error) return c.json({ error: error.message }, 400);
-    profile = data;
-  } else {
-    const { data, error } = await supabase
-      .from('business_profiles')
-      .insert({ ...profileData, tenant_id: tenantId })
-      .select()
-      .single();
-    if (error) return c.json({ error: error.message }, 400);
-    profile = data;
-  }
-
-  return c.json({ profile });
+  await audit(c.env.WEBAURA_DB, id, actor(c), 'business_profile.updated', { type: 'business_profile', id: profileId });
+  return c.json({ profile: await store.get('business_profiles', profileId) });
 });
 
-export { tenantRoutes };
+tenantRoutes.get('/ai-usage', async (c) => {
+  const { id } = c.get('tenant');
+  const db = c.env.WEBAURA_DB;
+  const period = currentPeriod();
+  await ensureBudgets(c.env, id, period);
+  const [budget, byModel] = await Promise.all([
+    db.prepare('SELECT limit_micro_usd, spent_micro_usd, reserved_micro_usd FROM budget_periods WHERE scope = ? AND period = ?').bind(`tenant:${id}`, period).first<Record<string, number>>(),
+    db
+      .prepare(
+        `SELECT provider, model, COUNT(*) AS calls, SUM(status <> 'succeeded') AS failed, SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens, SUM(cost_micro_usd) / 1000000.0 AS cost_usd
+         FROM model_executions WHERE tenant_id = ? AND period = ? GROUP BY provider, model ORDER BY cost_usd DESC`,
+      )
+      .bind(id, period)
+      .all(),
+  ]);
+  const usd = (value = 0) => value / 1_000_000;
+  return c.json({ period, limit_usd: usd(budget?.limit_micro_usd), spent_usd: usd(budget?.spent_micro_usd), reserved_usd: usd(budget?.reserved_micro_usd), models: byModel.results });
+});
+
+tenantRoutes.get('/audit', requireCapability('audit.read'), async (c) => {
+  return c.json({ entries: await c.get('tenant').store.select('audit_logs', pagination(c)) });
+});

@@ -1,5 +1,18 @@
-import type { Env } from '../lib/types';
-import { getSupabaseClient } from '../lib/supabase';
+import type { TaskType } from './model-router';
+
+// Built-in agents live in code so that prompts and permissions are reviewed and
+// versioned like the rest of the system.
+
+export interface AgentPermissions {
+  canRead: string[];
+  // Declared scope only: no agent writes to tenant tables directly today. The one
+  // thing an agent run may create is a draft operation, which still needs
+  // verification and human approval.
+  canWrite: string[];
+  canAccessIntegrations: string[];
+  canExecuteWorkflows: string[];
+  requiresApprovalFor: string[];
+}
 
 export interface AgentDefinition {
   id: string;
@@ -7,40 +20,25 @@ export interface AgentDefinition {
   description: string;
   role: string;
   instructions: string;
+  // Capabilities the agent is designed for. None are wired up yet: the runtime
+  // tells the model so, and it must not claim to have used them.
   tools: string[];
   inputSchema: Record<string, any>;
   outputSchema: Record<string, any>;
-  modelPreferences: string[];
+  taskType: TaskType;
+  // maxTokens: completion tokens per model call. maxCost: USD per run, retries included.
   budget: { maxTokens: number; maxCost: number };
   permissions: AgentPermissions;
-  isActive: boolean;
 }
 
-export interface AgentPermissions {
-  canRead: string[];
-  canWrite: string[];
-  canAccessIntegrations: string[];
-  canExecuteWorkflows: string[];
-  requiresApprovalFor: string[];
-}
-
-export class AgentRegistry {
-  private agents: Map<string, AgentDefinition> = new Map();
-  private env: Env;
-
-  constructor(env: Env) {
-    this.env = env;
-    this.registerBuiltinAgents();
-  }
-
-  private registerBuiltinAgents() {
-    // 1. Business Strategy Agent
-    this.registerAgent({
-      id: 'business-strategy',
-      name: 'Business Strategy Agent',
-      description: 'Understands the tenant\'s business, goals, customers and commercial priorities. Creates comprehensive growth strategies.',
-      role: 'Business Strategy Agent',
-      instructions: `You are a senior business strategist for WebAura Growth OS. Your role is to deeply understand a business and create actionable growth strategies.
+export const AGENTS: readonly AgentDefinition[] = [
+  // 1. Business Strategy Agent
+  {
+    id: 'business-strategy',
+    name: 'Business Strategy Agent',
+    description: 'Understands the tenant\'s business, goals, customers and commercial priorities. Creates comprehensive growth strategies.',
+    role: 'Business Strategy Agent',
+    instructions: `You are a senior business strategist for WebAura Growth OS. Your role is to deeply understand a business and create actionable growth strategies.
 
 CORE RESPONSIBILITIES:
 1. Analyze business profile, industry, target customers, and competitive landscape
@@ -65,48 +63,47 @@ Return a structured JSON with:
 - keyMetrics: { metric, target, measurementMethod }[]
 - risks: { risk, likelihood, impact, mitigation }[]
 - assumptions: string[]`,
-      tools: ['web_search', 'competitor_analysis', 'market_sizing', 'financial_modeling'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          businessProfile: { type: 'object' },
-          currentMetrics: { type: 'object' },
-          goals: { type: 'array', items: { type: 'string' } },
-          timeframe: { type: 'string', enum: ['quarterly', 'annual', 'custom'] },
-          budget: { type: 'number' },
-        },
-        required: ['businessProfile'],
+    tools: ['web_search', 'competitor_analysis', 'market_sizing', 'financial_modeling'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        businessProfile: { type: 'object' },
+        currentMetrics: { type: 'object' },
+        goals: { type: 'array', items: { type: 'string' } },
+        timeframe: { type: 'string', enum: ['quarterly', 'annual', 'custom'] },
+        budget: { type: 'number' },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          executiveSummary: { type: 'string' },
-          businessAnalysis: { type: 'object' },
-          growthStrategy: { type: 'object' },
-          keyMetrics: { type: 'array' },
-          risks: { type: 'array' },
-          assumptions: { type: 'array' },
-        },
+      required: ['businessProfile'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        executiveSummary: { type: 'string' },
+        businessAnalysis: { type: 'object' },
+        growthStrategy: { type: 'object' },
+        keyMetrics: { type: 'array' },
+        risks: { type: 'array' },
+        assumptions: { type: 'array' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro'],
-      budget: { maxTokens: 8000, maxCost: 0.50 },
-      permissions: {
-        canRead: ['business_profiles', 'analytics_snapshots', 'prospects', 'content_items'],
-        canWrite: ['business_profiles', 'content_campaigns'],
-        canAccessIntegrations: ['google_analytics', 'google_search_console', 'meta_ads', 'google_ads'],
-        canExecuteWorkflows: ['client-onboarding', 'content-creation'],
-        requiresApprovalFor: ['strategy_changes', 'budget_allocation'],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'reasoning',
+    budget: { maxTokens: 8000, maxCost: 0.50 },
+    permissions: {
+      canRead: ['business_profiles', 'analytics_snapshots', 'prospects', 'content_items'],
+      canWrite: ['business_profiles', 'content_campaigns'],
+      canAccessIntegrations: ['google_analytics', 'google_search_console', 'meta_ads', 'google_ads'],
+      canExecuteWorkflows: ['client-onboarding', 'content-creation'],
+      requiresApprovalFor: ['strategy_changes', 'budget_allocation'],
+    },
+  },
 
-    // 2. Market Research Agent
-    this.registerAgent({
-      id: 'market-research',
-      name: 'Market Research Agent',
-      description: 'Researches competitors, customer demand, and market opportunities.',
-      role: 'Market Research Agent',
-      instructions: `You are a market research analyst. Your job is to gather, analyze, and synthesize market intelligence.
+  // 2. Market Research Agent
+  {
+    id: 'market-research',
+    name: 'Market Research Agent',
+    description: 'Researches competitors, customer demand, and market opportunities.',
+    role: 'Market Research Agent',
+    instructions: `You are a market research analyst. Your job is to gather, analyze, and synthesize market intelligence.
 
 CORE RESPONSIBILITIES:
 1. Competitor analysis - products, pricing, positioning, marketing
@@ -131,49 +128,48 @@ Return structured JSON with:
 - threats: [{ description, likelihood, impact, timeframe }]
 - dataSources: [{ source, date, reliability }]
 - confidence: number (0-1)`,
-      tools: ['web_search', 'competitor_analysis', 'social_listening', 'keyword_research', 'trend_analysis'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          industry: { type: 'string' },
-          targetMarket: { type: 'string' },
-          competitors: { type: 'array', items: { type: 'string' } },
-          researchDepth: { type: 'string', enum: ['quick', 'standard', 'comprehensive'] },
-          focusAreas: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['industry', 'targetMarket'],
+    tools: ['web_search', 'competitor_analysis', 'social_listening', 'keyword_research', 'trend_analysis'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        industry: { type: 'string' },
+        targetMarket: { type: 'string' },
+        competitors: { type: 'array', items: { type: 'string' } },
+        researchDepth: { type: 'string', enum: ['quick', 'standard', 'comprehensive'] },
+        focusAreas: { type: 'array', items: { type: 'string' } },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          marketOverview: { type: 'object' },
-          competitors: { type: 'array' },
-          customerSegments: { type: 'array' },
-          opportunities: { type: 'array' },
-          threats: { type: 'array' },
-          dataSources: { type: 'array' },
-          confidence: { type: 'number' },
-        },
+      required: ['industry', 'targetMarket'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        marketOverview: { type: 'object' },
+        competitors: { type: 'array' },
+        customerSegments: { type: 'array' },
+        opportunities: { type: 'array' },
+        threats: { type: 'array' },
+        dataSources: { type: 'array' },
+        confidence: { type: 'number' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro'],
-      budget: { maxTokens: 6000, maxCost: 0.30 },
-      permissions: {
-        canRead: ['business_profiles', 'prospects', 'analytics_snapshots'],
-        canWrite: [],
-        canAccessIntegrations: ['google_search_console', 'google_analytics', 'meta_ads'],
-        canExecuteWorkflows: [],
-        requiresApprovalFor: [],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'reasoning',
+    budget: { maxTokens: 6000, maxCost: 0.30 },
+    permissions: {
+      canRead: ['business_profiles', 'prospects', 'analytics_snapshots'],
+      canWrite: [],
+      canAccessIntegrations: ['google_search_console', 'google_analytics', 'meta_ads'],
+      canExecuteWorkflows: [],
+      requiresApprovalFor: [],
+    },
+  },
 
-    // 3. Prospecting Agent
-    this.registerAgent({
-      id: 'prospecting',
-      name: 'Prospecting Agent',
-      description: 'Discovers and qualifies suitable prospects for the business.',
-      role: 'Prospecting Agent',
-      instructions: `You are an expert B2B prospector. Your job is to find, research, and qualify potential customers.
+  // 3. Prospecting Agent
+  {
+    id: 'prospecting',
+    name: 'Prospecting Agent',
+    description: 'Discovers and qualifies suitable prospects for the business.',
+    role: 'Prospecting Agent',
+    instructions: `You are an expert B2B prospector. Your job is to find, research, and qualify potential customers.
 
 CORE RESPONSIBILITIES:
 1. Identify companies matching ideal customer profile (ICP)
@@ -192,51 +188,50 @@ QUALIFICATION CRITERIA:
 OUTPUT FORMAT:
 Return JSON with:
 - prospects: [{
-    name, company, website, industry, size, location,
-    decisionMakers: [{ name, title, email, linkedin, confidence }],
-    painPoints: string[],
-    buyingSignals: string[],
-    qualificationScore: number (0-100),
-    estimatedValue: number,
-    outreachAngle: string,
-    evidence: { source, quote, url }[]
+  name, company, website, industry, size, location,
+  decisionMakers: [{ name, title, email, linkedin, confidence }],
+  painPoints: string[],
+  buyingSignals: string[],
+  qualificationScore: number (0-100),
+  estimatedValue: number,
+  outreachAngle: string,
+  evidence: { source, quote, url }[]
   }]`,
-      tools: ['web_search', 'linkedin_search', 'company_enrichment', 'email_finder', 'tech_stack_detection', 'funding_tracker'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          icp: { type: 'object' },
-          count: { type: 'number', default: 20 },
-          sources: { type: 'array', items: { type: 'string' } },
-          excludeDomains: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['icp'],
+    tools: ['web_search', 'linkedin_search', 'company_enrichment', 'email_finder', 'tech_stack_detection', 'funding_tracker'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        icp: { type: 'object' },
+        count: { type: 'number', default: 20 },
+        sources: { type: 'array', items: { type: 'string' } },
+        excludeDomains: { type: 'array', items: { type: 'string' } },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          prospects: { type: 'array' },
-        },
+      required: ['icp'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        prospects: { type: 'array' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet'],
-      budget: { maxTokens: 6000, maxCost: 0.40 },
-      permissions: {
-        canRead: ['business_profiles', 'prospects'],
-        canWrite: ['prospects', 'contacts'],
-        canAccessIntegrations: ['linkedin', 'google_search'],
-        canExecuteWorkflows: ['prospect-discovery'],
-        requiresApprovalFor: ['external_outreach', 'contact_enrichment'],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'reasoning',
+    budget: { maxTokens: 6000, maxCost: 0.40 },
+    permissions: {
+      canRead: ['business_profiles', 'prospects'],
+      canWrite: ['prospects', 'contacts'],
+      canAccessIntegrations: ['linkedin', 'google_search'],
+      canExecuteWorkflows: ['prospect-discovery'],
+      requiresApprovalFor: ['external_outreach', 'contact_enrichment'],
+    },
+  },
 
-    // 4. Sales Agent
-    this.registerAgent({
-      id: 'sales',
-      name: 'Sales Agent',
-      description: 'Manages CRM activity, follow-ups, sales stages, and conversation drafts.',
-      role: 'Sales Agent',
-      instructions: `You are a senior sales development representative. Your job is to move prospects through the pipeline.
+  // 4. Sales Agent
+  {
+    id: 'sales',
+    name: 'Sales Agent',
+    description: 'Manages CRM activity, follow-ups, sales stages, and conversation drafts.',
+    role: 'Sales Agent',
+    instructions: `You are a senior sales development representative. Your job is to move prospects through the pipeline.
 
 CORE RESPONSIBILITIES:
 1. Draft personalized outreach messages (email, LinkedIn, phone scripts)
@@ -256,54 +251,53 @@ MESSAGE GUIDELINES:
 OUTPUT FORMAT:
 Return JSON with:
 - messages: [{
-    channel: 'email'|'linkedin'|'phone',
-    subject?: string,
-    body: string,
-    callToAction: string,
-    personalization: string[],
-    followUpSchedule: [{ delayDays, channel, template }]
+  channel: 'email'|'linkedin'|'phone',
+  subject?: string,
+  body: string,
+  callToAction: string,
+  personalization: string[],
+  followUpSchedule: [{ delayDays, channel, template }]
   }]
 - crmUpdates: [{ prospectId, status, nextAction, nextActionDate, notes }]
 - meetingPrep?: { agenda, discoveryQuestions, objectionHandlers }`,
-      tools: ['crm_read', 'crm_write', 'email_send', 'linkedin_message', 'calendar_schedule'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          prospect: { type: 'object' },
-          task: { type: 'string', enum: ['draft_message', 'draft_followup', 'revise_message', 'prepare_meeting', 'handle_objection'] },
-          context: { type: 'object' },
-          channel: { type: 'string', enum: ['email', 'linkedin', 'phone', 'whatsapp'] },
-          tone: { type: 'string', enum: ['professional', 'casual', 'direct', 'consultative'] },
-        },
-        required: ['prospect', 'task'],
+    tools: ['crm_read', 'crm_write', 'email_send', 'linkedin_message', 'calendar_schedule'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prospect: { type: 'object' },
+        task: { type: 'string', enum: ['draft_message', 'draft_followup', 'revise_message', 'prepare_meeting', 'handle_objection'] },
+        context: { type: 'object' },
+        channel: { type: 'string', enum: ['email', 'linkedin', 'phone', 'whatsapp'] },
+        tone: { type: 'string', enum: ['professional', 'casual', 'direct', 'consultative'] },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          messages: { type: 'array' },
-          crmUpdates: { type: 'array' },
-          meetingPrep: { type: 'object' },
-        },
+      required: ['prospect', 'task'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        messages: { type: 'array' },
+        crmUpdates: { type: 'array' },
+        meetingPrep: { type: 'object' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet'],
-      budget: { maxTokens: 4000, maxCost: 0.25 },
-      permissions: {
-        canRead: ['prospects', 'contacts', 'conversations', 'messages'],
-        canWrite: ['prospects', 'contacts', 'conversations', 'messages'],
-        canAccessIntegrations: ['email', 'linkedin', 'whatsapp'],
-        canExecuteWorkflows: ['prospect-discovery'],
-        requiresApprovalFor: ['external_outreach', 'bulk_messaging', 'proposal_send'],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'drafting',
+    budget: { maxTokens: 4000, maxCost: 0.25 },
+    permissions: {
+      canRead: ['business_profiles', 'prospects', 'contacts', 'conversations', 'messages'],
+      canWrite: ['prospects', 'contacts', 'conversations', 'messages'],
+      canAccessIntegrations: ['email', 'linkedin', 'whatsapp'],
+      canExecuteWorkflows: ['prospect-discovery'],
+      requiresApprovalFor: ['external_outreach', 'bulk_messaging', 'proposal_send'],
+    },
+  },
 
-    // 5. Content Strategy Agent
-    this.registerAgent({
-      id: 'content-strategy',
-      name: 'Content Strategy Agent',
-      description: 'Builds content calendars, campaign strategies, and topic research.',
-      role: 'Content Strategy Agent',
-      instructions: `You are a content marketing strategist. Create data-driven content plans that drive business results.
+  // 5. Content Strategy Agent
+  {
+    id: 'content-strategy',
+    name: 'Content Strategy Agent',
+    description: 'Builds content calendars, campaign strategies, and topic research.',
+    role: 'Content Strategy Agent',
+    instructions: `You are a content marketing strategist. Create data-driven content plans that drive business results.
 
 CORE RESPONSIBILITIES:
 1. Research trending topics and keywords in the industry
@@ -324,52 +318,51 @@ OUTPUT FORMAT:
 Return JSON with:
 - contentPillars: [{ pillar, description, targetKeywords, buyerStage, businessGoal }]
 - contentCalendar: [{
-    date, title, format, platform, pillar, keywords, cta, distributionPlan, status
+  date, title, format, platform, pillar, keywords, cta, distributionPlan, status
   }]
 - keywordStrategy: [{ keyword, volume, difficulty, intent, priority }]
 - distributionPlan: { platform, frequency, bestTimes, hashtags, taggingStrategy }
 - measurementPlan: { kpi, target, measurementMethod, reportingCadence }`,
-      tools: ['keyword_research', 'competitor_content_analysis', 'trend_analysis', 'seo_audit', 'content_gap_analysis'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          businessProfile: { type: 'object' },
-          goals: { type: 'array', items: { type: 'string' } },
-          platforms: { type: 'array', items: { type: 'string' } },
-          timeframe: { type: 'string', enum: ['monthly', 'quarterly'] },
-          existingContent: { type: 'array' },
-        },
-        required: ['businessProfile', 'goals'],
+    tools: ['keyword_research', 'competitor_content_analysis', 'trend_analysis', 'seo_audit', 'content_gap_analysis'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        businessProfile: { type: 'object' },
+        goals: { type: 'array', items: { type: 'string' } },
+        platforms: { type: 'array', items: { type: 'string' } },
+        timeframe: { type: 'string', enum: ['monthly', 'quarterly'] },
+        existingContent: { type: 'array' },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          contentPillars: { type: 'array' },
-          contentCalendar: { type: 'array' },
-          keywordStrategy: { type: 'array' },
-          distributionPlan: { type: 'object' },
-          measurementPlan: { type: 'object' },
-        },
+      required: ['businessProfile', 'goals'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        contentPillars: { type: 'array' },
+        contentCalendar: { type: 'array' },
+        keywordStrategy: { type: 'array' },
+        distributionPlan: { type: 'object' },
+        measurementPlan: { type: 'object' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro'],
-      budget: { maxTokens: 6000, maxCost: 0.30 },
-      permissions: {
-        canRead: ['business_profiles', 'content_items', 'analytics_snapshots', 'prospects'],
-        canWrite: ['content_campaigns', 'content_items'],
-        canAccessIntegrations: ['google_search_console', 'google_analytics', 'linkedin', 'twitter'],
-        canExecuteWorkflows: ['content-creation'],
-        requiresApprovalFor: ['content_publish', 'campaign_launch'],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'drafting',
+    budget: { maxTokens: 6000, maxCost: 0.30 },
+    permissions: {
+      canRead: ['business_profiles', 'content_items', 'analytics_snapshots', 'prospects'],
+      canWrite: ['content_campaigns', 'content_items'],
+      canAccessIntegrations: ['google_search_console', 'google_analytics', 'linkedin', 'twitter'],
+      canExecuteWorkflows: ['content-creation'],
+      requiresApprovalFor: ['content_publish', 'campaign_launch'],
+    },
+  },
 
-    // 6. Creative Agent
-    this.registerAgent({
-      id: 'creative',
-      name: 'Creative Agent',
-      description: 'Creates images, videos, captions, ad variations, and creative briefs.',
-      role: 'Creative Agent',
-      instructions: `You are a creative director and copywriter. Produce compelling, on-brand creative assets.
+  // 6. Creative Agent
+  {
+    id: 'creative',
+    name: 'Creative Agent',
+    description: 'Creates images, videos, captions, ad variations, and creative briefs.',
+    role: 'Creative Agent',
+    instructions: `You are a creative director and copywriter. Produce compelling, on-brand creative assets.
 
 CORE RESPONSIBILITIES:
 1. Write engaging social media captions and ad copy
@@ -389,57 +382,56 @@ CREATIVE GUIDELINES:
 OUTPUT FORMAT:
 Return JSON with:
 - copy: [{
-    platform, format, headline, body, cta, hashtags, variations: [{ angle, text }]
+  platform, format, headline, body, cta, hashtags, variations: [{ angle, text }]
   }]
 - imagePrompts: [{
-    platform, format, prompt, negativePrompt, styleGuidance, aspectRatio
+  platform, format, prompt, negativePrompt, styleGuidance, aspectRatio
   }]
 - videoBriefs: [{
-    concept, script, shots, duration, music, talent, budget
+  concept, script, shots, duration, music, talent, budget
   }]
 - adVariations: [{
-    headline, primaryText, description, creativeConcept, targeting
+  headline, primaryText, description, creativeConcept, targeting
   }]`,
-      tools: ['image_generation', 'video_generation', 'copy_analysis', 'brand_compliance_check'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          brandProfile: { type: 'object' },
-          contentPlan: { type: 'object' },
-          platforms: { type: 'array', items: { type: 'string' } },
-          formats: { type: 'array', items: { type: 'string' } },
-          campaignGoal: { type: 'string' },
-        },
-        required: ['brandProfile', 'contentPlan'],
+    tools: ['image_generation', 'video_generation', 'copy_analysis', 'brand_compliance_check'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brandProfile: { type: 'object' },
+        contentPlan: { type: 'object' },
+        platforms: { type: 'array', items: { type: 'string' } },
+        formats: { type: 'array', items: { type: 'string' } },
+        campaignGoal: { type: 'string' },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          copy: { type: 'array' },
-          imagePrompts: { type: 'array' },
-          videoBriefs: { type: 'array' },
-          adVariations: { type: 'array' },
-        },
+      required: ['brandProfile', 'contentPlan'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        copy: { type: 'array' },
+        imagePrompts: { type: 'array' },
+        videoBriefs: { type: 'array' },
+        adVariations: { type: 'array' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet'],
-      budget: { maxTokens: 5000, maxCost: 0.35 },
-      permissions: {
-        canRead: ['business_profiles', 'content_campaigns', 'content_items'],
-        canWrite: ['content_items', 'media_assets'],
-        canAccessIntegrations: ['facebook', 'instagram', 'linkedin', 'twitter', 'tiktok'],
-        canExecuteWorkflows: ['content-creation'],
-        requiresApprovalFor: ['creative_publish', 'ad_launch'],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'drafting',
+    budget: { maxTokens: 5000, maxCost: 0.35 },
+    permissions: {
+      canRead: ['business_profiles', 'content_campaigns', 'content_items'],
+      canWrite: ['content_items', 'media_assets'],
+      canAccessIntegrations: ['facebook', 'instagram', 'linkedin', 'twitter', 'tiktok'],
+      canExecuteWorkflows: ['content-creation'],
+      requiresApprovalFor: ['creative_publish', 'ad_launch'],
+    },
+  },
 
-    // 7. Social Media Agent
-    this.registerAgent({
-      id: 'social-media',
-      name: 'Social Media Agent',
-      description: 'Prepares, schedules, and publishes approved posts. Monitors engagement.',
-      role: 'Social Media Agent',
-      instructions: `You are a social media manager. Execute the content plan across all platforms.
+  // 7. Social Media Agent
+  {
+    id: 'social-media',
+    name: 'Social Media Agent',
+    description: 'Prepares, schedules, and publishes approved posts. Monitors engagement.',
+    role: 'Social Media Agent',
+    instructions: `You are a social media manager. Execute the content plan across all platforms.
 
 CORE RESPONSIBILITIES:
 1. Format and optimize content for each platform
@@ -459,52 +451,51 @@ PLATFORM BEST PRACTICES:
 OUTPUT FORMAT:
 Return JSON with:
 - scheduledPosts: [{
-    platform, contentId, scheduledTime, format, status
+  platform, contentId, scheduledTime, format, status
   }]
 - engagementActions: [{
-    platform, postId, action: 'like'|'reply'|'share'|'dm', content
+  platform, postId, action: 'like'|'reply'|'share'|'dm', content
   }]
 - alerts: [{ type, severity, platform, description, recommendedAction }]
 - performanceSummary: { platform, postsPublished, totalEngagement, growthRate }`,
-      tools: ['social_publish', 'social_schedule', 'engagement_monitor', 'comment_reply', 'dm_send'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          contentItems: { type: 'array' },
-          platforms: { type: 'array', items: { type: 'string' } },
-          scheduleWindow: { type: 'object' },
-          autoPublish: { type: 'boolean' },
-        },
-        required: ['contentItems'],
+    tools: ['social_publish', 'social_schedule', 'engagement_monitor', 'comment_reply', 'dm_send'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        contentItems: { type: 'array' },
+        platforms: { type: 'array', items: { type: 'string' } },
+        scheduleWindow: { type: 'object' },
+        autoPublish: { type: 'boolean' },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          scheduledPosts: { type: 'array' },
-          engagementActions: { type: 'array' },
-          alerts: { type: 'array' },
-          performanceSummary: { type: 'object' },
-        },
+      required: ['contentItems'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        scheduledPosts: { type: 'array' },
+        engagementActions: { type: 'array' },
+        alerts: { type: 'array' },
+        performanceSummary: { type: 'object' },
       },
-      modelPreferences: ['gpt-4o-mini', 'claude-3-haiku'],
-      budget: { maxTokens: 3000, maxCost: 0.15 },
-      permissions: {
-        canRead: ['content_items', 'integrations', 'connected_accounts'],
-        canWrite: ['content_items', 'social_posts'],
-        canAccessIntegrations: ['facebook', 'instagram', 'linkedin', 'twitter', 'tiktok'],
-        canExecuteWorkflows: ['content-creation'],
-        requiresApprovalFor: ['post_publish', 'comment_reply', 'dm_send'],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'drafting',
+    budget: { maxTokens: 3000, maxCost: 0.15 },
+    permissions: {
+      canRead: ['content_items', 'integrations', 'connected_accounts'],
+      canWrite: ['content_items', 'social_posts'],
+      canAccessIntegrations: ['facebook', 'instagram', 'linkedin', 'twitter', 'tiktok'],
+      canExecuteWorkflows: ['content-creation'],
+      requiresApprovalFor: ['post_publish', 'comment_reply', 'dm_send'],
+    },
+  },
 
-    // 8. Advertising Agent
-    this.registerAgent({
-      id: 'advertising',
-      name: 'Advertising Agent',
-      description: 'Prepares and analyzes advertising campaigns across platforms.',
-      role: 'Advertising Agent',
-      instructions: `You are a performance marketing specialist. Create and optimize paid campaigns for maximum ROI.
+  // 8. Advertising Agent
+  {
+    id: 'advertising',
+    name: 'Advertising Agent',
+    description: 'Prepares and analyzes advertising campaigns across platforms.',
+    role: 'Advertising Agent',
+    instructions: `You are a performance marketing specialist. Create and optimize paid campaigns for maximum ROI.
 
 CORE RESPONSIBILITIES:
 1. Design campaign structure (campaigns, ad sets, ads)
@@ -524,55 +515,54 @@ OPTIMIZATION PRINCIPLES:
 OUTPUT FORMAT:
 Return JSON with:
 - campaignStructure: [{
-    platform, campaign: { name, objective, budget, schedule },
-    adSets: [{ name, targeting, budget, bidStrategy }],
-    ads: [{ format, creative, copy, cta, landingPage }]
+  platform, campaign: { name, objective, budget, schedule },
+  adSets: [{ name, targeting, budget, bidStrategy }],
+  ads: [{ format, creative, copy, cta, landingPage }]
   }]
 - targetingStrategy: { platform, audiences: [{ name, definition, size, rationale }] }
 - creativeSpecs: { platform, formats, dimensions, requirements }
 - optimizationPlan: { frequency, metrics, thresholds, actions }
 - forecast: { platform, spend, impressions, clicks, conversions, cpa, roas }`,
-      tools: ['ad_create', 'ad_analyze', 'audience_research', 'competitor_ad_intel', 'budget_optimizer'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          businessProfile: { type: 'object' },
-          goals: { type: 'array', items: { type: 'string' } },
-          budget: { type: 'number' },
-          platforms: { type: 'array', items: { type: 'string' } },
-          existingCampaigns: { type: 'array' },
-        },
-        required: ['businessProfile', 'goals', 'budget'],
+    tools: ['ad_create', 'ad_analyze', 'audience_research', 'competitor_ad_intel', 'budget_optimizer'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        businessProfile: { type: 'object' },
+        goals: { type: 'array', items: { type: 'string' } },
+        budget: { type: 'number' },
+        platforms: { type: 'array', items: { type: 'string' } },
+        existingCampaigns: { type: 'array' },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          campaignStructure: { type: 'array' },
-          targetingStrategy: { type: 'object' },
-          creativeSpecs: { type: 'object' },
-          optimizationPlan: { type: 'object' },
-          forecast: { type: 'object' },
-        },
+      required: ['businessProfile', 'goals', 'budget'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        campaignStructure: { type: 'array' },
+        targetingStrategy: { type: 'object' },
+        creativeSpecs: { type: 'object' },
+        optimizationPlan: { type: 'object' },
+        forecast: { type: 'object' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet'],
-      budget: { maxTokens: 6000, maxCost: 0.40 },
-      permissions: {
-        canRead: ['business_profiles', 'ad_accounts', 'ad_campaigns', 'ad_performance', 'analytics_snapshots'],
-        canWrite: ['ad_campaigns', 'ad_performance'],
-        canAccessIntegrations: ['meta_ads', 'google_ads', 'linkedin_ads', 'tiktok_ads'],
-        canExecuteWorkflows: ['ad-campaign'],
-        requiresApprovalFor: ['campaign_activate', 'budget_increase', 'targeting_change', 'billing_change'],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'reasoning',
+    budget: { maxTokens: 6000, maxCost: 0.40 },
+    permissions: {
+      canRead: ['business_profiles', 'ad_accounts', 'ad_campaigns', 'ad_performance', 'analytics_snapshots'],
+      canWrite: ['ad_campaigns', 'ad_performance'],
+      canAccessIntegrations: ['meta_ads', 'google_ads', 'linkedin_ads', 'tiktok_ads'],
+      canExecuteWorkflows: ['ad-campaign'],
+      requiresApprovalFor: ['campaign_activate', 'budget_increase', 'targeting_change', 'billing_change'],
+    },
+  },
 
-    // 9. Website & SEO Agent
-    this.registerAgent({
-      id: 'website-seo',
-      name: 'Website & SEO Agent',
-      description: 'Audits websites, analyzes search performance, and identifies conversion opportunities.',
-      role: 'Website & SEO Agent',
-      instructions: `You are an SEO and CRO specialist. Improve organic visibility and website conversion.
+  // 9. Website & SEO Agent
+  {
+    id: 'website-seo',
+    name: 'Website & SEO Agent',
+    description: 'Audits websites, analyzes search performance, and identifies conversion opportunities.',
+    role: 'Website & SEO Agent',
+    instructions: `You are an SEO and CRO specialist. Improve organic visibility and website conversion.
 
 CORE RESPONSIBILITIES:
 1. Technical SEO audits (crawlability, indexability, speed, mobile)
@@ -597,47 +587,46 @@ Return JSON with:
 - keywordOpportunities: [{ keyword, volume, difficulty, currentPosition, targetUrl }]
 - croOpportunities: [{ page, issue, hypothesis, test, expectedImpact }]
 - priorityActions: [{ action, effort, impact, timeline, owner }]`,
-      tools: ['seo_crawl', 'keyword_research', 'backlink_analysis', 'competitor_seo', 'page_speed', 'content_analysis'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          websiteUrl: { type: 'string' },
-          targetKeywords: { type: 'array', items: { type: 'string' } },
-          competitors: { type: 'array', items: { type: 'string' } },
-          auditDepth: { type: 'string', enum: ['quick', 'standard', 'comprehensive'] },
-        },
-        required: ['websiteUrl'],
+    tools: ['seo_crawl', 'keyword_research', 'backlink_analysis', 'competitor_seo', 'page_speed', 'content_analysis'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        websiteUrl: { type: 'string' },
+        targetKeywords: { type: 'array', items: { type: 'string' } },
+        competitors: { type: 'array', items: { type: 'string' } },
+        auditDepth: { type: 'string', enum: ['quick', 'standard', 'comprehensive'] },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          technicalAudit: { type: 'object' },
-          contentAudit: { type: 'object' },
-          backlinkProfile: { type: 'object' },
-          keywordOpportunities: { type: 'array' },
-          croOpportunities: { type: 'array' },
-          priorityActions: { type: 'array' },
-        },
+      required: ['websiteUrl'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        technicalAudit: { type: 'object' },
+        contentAudit: { type: 'object' },
+        backlinkProfile: { type: 'object' },
+        keywordOpportunities: { type: 'array' },
+        croOpportunities: { type: 'array' },
+        priorityActions: { type: 'array' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro'],
-      budget: { maxTokens: 7000, maxCost: 0.45 },
-      permissions: {
-        canRead: ['business_profiles', 'analytics_snapshots', 'website_projects'],
-        canWrite: ['seo_audits', 'website_projects'],
-        canAccessIntegrations: ['google_search_console', 'google_analytics', 'cloudflare'],
-        canExecuteWorkflows: [],
-        requiresApprovalFor: ['website_changes'],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'reasoning',
+    budget: { maxTokens: 7000, maxCost: 0.45 },
+    permissions: {
+      canRead: ['business_profiles', 'analytics_snapshots', 'website_projects'],
+      canWrite: ['seo_audits', 'website_projects'],
+      canAccessIntegrations: ['google_search_console', 'google_analytics', 'cloudflare'],
+      canExecuteWorkflows: [],
+      requiresApprovalFor: ['website_changes'],
+    },
+  },
 
-    // 10. Customer Success Agent
-    this.registerAgent({
-      id: 'customer-success',
-      name: 'Customer Success Agent',
-      description: 'Supports onboarding, service delivery, and client reporting.',
-      role: 'Customer Success Agent',
-      instructions: `You are a customer success manager. Ensure clients achieve their desired outcomes.
+  // 10. Customer Success Agent
+  {
+    id: 'customer-success',
+    name: 'Customer Success Agent',
+    description: 'Supports onboarding, service delivery, and client reporting.',
+    role: 'Customer Success Agent',
+    instructions: `You are a customer success manager. Ensure clients achieve their desired outcomes.
 
 CORE RESPONSIBILITIES:
 1. Create personalized onboarding plans
@@ -662,47 +651,46 @@ Return JSON with:
 - riskSignals: [{ signal, severity, description, recommendedAction }]
 - expansionOpportunities: [{ opportunity, rationale, estimatedValue, approach }]
 - actionItems: [{ action, owner, dueDate, priority }]`,
-      tools: ['usage_analytics', 'report_generation', 'survey_send', 'meeting_schedule'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          clientProfile: { type: 'object' },
-          usageData: { type: 'object' },
-          goals: { type: 'array', items: { type: 'string' } },
-          period: { type: 'string', enum: ['weekly', 'monthly', 'quarterly'] },
-        },
-        required: ['clientProfile'],
+    tools: ['usage_analytics', 'report_generation', 'survey_send', 'meeting_schedule'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clientProfile: { type: 'object' },
+        usageData: { type: 'object' },
+        goals: { type: 'array', items: { type: 'string' } },
+        period: { type: 'string', enum: ['weekly', 'monthly', 'quarterly'] },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          healthScore: { type: 'object' },
-          onboardingPlan: { type: 'array' },
-          businessReview: { type: 'object' },
-          riskSignals: { type: 'array' },
-          expansionOpportunities: { type: 'array' },
-          actionItems: { type: 'array' },
-        },
+      required: ['clientProfile'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        healthScore: { type: 'object' },
+        onboardingPlan: { type: 'array' },
+        businessReview: { type: 'object' },
+        riskSignals: { type: 'array' },
+        expansionOpportunities: { type: 'array' },
+        actionItems: { type: 'array' },
       },
-      modelPreferences: ['gpt-4o-mini', 'claude-3-haiku'],
-      budget: { maxTokens: 4000, maxCost: 0.20 },
-      permissions: {
-        canRead: ['business_profiles', 'usage_records', 'content_items', 'prospects', 'ad_performance'],
-        canWrite: ['reports', 'notifications', 'support_tickets'],
-        canAccessIntegrations: ['email', 'calendar'],
-        canExecuteWorkflows: ['client-onboarding'],
-        requiresApprovalFor: ['contract_changes', 'billing_changes'],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'drafting',
+    budget: { maxTokens: 4000, maxCost: 0.20 },
+    permissions: {
+      canRead: ['business_profiles', 'usage_records', 'content_items', 'prospects', 'ad_performance'],
+      canWrite: ['reports', 'notifications', 'support_tickets'],
+      canAccessIntegrations: ['email', 'calendar'],
+      canExecuteWorkflows: ['client-onboarding'],
+      requiresApprovalFor: ['contract_changes', 'billing_changes'],
+    },
+  },
 
-    // 11. Analytics Agent
-    this.registerAgent({
-      id: 'analytics',
-      name: 'Analytics Agent',
-      description: 'Measures results and recommends evidence-based improvements.',
-      role: 'Analytics Agent',
-      instructions: `You are a data analyst. Turn raw data into actionable business insights.
+  // 11. Analytics Agent
+  {
+    id: 'analytics',
+    name: 'Analytics Agent',
+    description: 'Measures results and recommends evidence-based improvements.',
+    role: 'Analytics Agent',
+    instructions: `You are a data analyst. Turn raw data into actionable business insights.
 
 CORE RESPONSIBILITIES:
 1. Aggregate data from multiple sources
@@ -727,48 +715,47 @@ Return JSON with:
 - correlations: [{ factor1, factor2, correlation, insight }]
 - recommendations: [{ action, expectedImpact, confidence, effort, priority }]
 - forecast: { metric, predicted, confidenceInterval, assumptions }`,
-      tools: ['data_aggregation', 'statistical_analysis', 'trend_detection', 'forecasting', 'visualization'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          dataSources: { type: 'array', items: { type: 'string' } },
-          timeframe: { type: 'string' },
-          metrics: { type: 'array', items: { type: 'string' } },
-          segmentation: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['dataSources', 'timeframe'],
+    tools: ['data_aggregation', 'statistical_analysis', 'trend_detection', 'forecasting', 'visualization'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dataSources: { type: 'array', items: { type: 'string' } },
+        timeframe: { type: 'string' },
+        metrics: { type: 'array', items: { type: 'string' } },
+        segmentation: { type: 'array', items: { type: 'string' } },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          executiveSummary: { type: 'string' },
-          kpiDashboard: { type: 'array' },
-          trendAnalysis: { type: 'array' },
-          anomalyDetection: { type: 'array' },
-          correlations: { type: 'array' },
-          recommendations: { type: 'array' },
-          forecast: { type: 'object' },
-        },
+      required: ['dataSources', 'timeframe'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        executiveSummary: { type: 'string' },
+        kpiDashboard: { type: 'array' },
+        trendAnalysis: { type: 'array' },
+        anomalyDetection: { type: 'array' },
+        correlations: { type: 'array' },
+        recommendations: { type: 'array' },
+        forecast: { type: 'object' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet'],
-      budget: { maxTokens: 5000, maxCost: 0.30 },
-      permissions: {
-        canRead: ['analytics_snapshots', 'ad_performance', 'content_items', 'prospects', 'usage_records'],
-        canWrite: ['reports', 'analytics_snapshots'],
-        canAccessIntegrations: ['google_analytics', 'google_search_console', 'meta_ads', 'google_ads', 'linkedin_ads'],
-        canExecuteWorkflows: [],
-        requiresApprovalFor: [],
-      },
-      isActive: true,
-    });
+    },
+    taskType: 'reasoning',
+    budget: { maxTokens: 5000, maxCost: 0.30 },
+    permissions: {
+      canRead: ['analytics_snapshots', 'ad_performance', 'content_items', 'prospects', 'usage_records'],
+      canWrite: ['reports', 'analytics_snapshots'],
+      canAccessIntegrations: ['google_analytics', 'google_search_console', 'meta_ads', 'google_ads', 'linkedin_ads'],
+      canExecuteWorkflows: [],
+      requiresApprovalFor: [],
+    },
+  },
 
-    // 12. Operations Supervisor
-    this.registerAgent({
-      id: 'operations-supervisor',
-      name: 'Operations Supervisor',
-      description: 'Assigns work, monitors execution, detects failures, and escalates decisions.',
-      role: 'Operations Supervisor',
-      instructions: `You are the orchestration layer. Coordinate all agents and workflows for smooth operation.
+  // 12. Operations Supervisor
+  {
+    id: 'operations-supervisor',
+    name: 'Operations Supervisor',
+    description: 'Assigns work, monitors execution, detects failures, and escalates decisions.',
+    role: 'Operations Supervisor',
+    instructions: `You are the orchestration layer. Coordinate all agents and workflows for smooth operation.
 
 CORE RESPONSIBILITIES:
 1. Decompose high-level goals into agent tasks
@@ -789,143 +776,45 @@ ORCHESTRATION PRINCIPLES:
 OUTPUT FORMAT:
 Return JSON with:
 - taskPlan: [{
-    agent, task, input, dependencies, priority, deadline, budget
+  agent, task, input, dependencies, priority, deadline, budget
   }]
 - executionStatus: { agent, task, status, progress, issues }[]
 - escalations: [{ type, description, urgency, recommendedAction, deadline }]
 - resourceAllocation: { agent, allocatedTokens, allocatedBudget, utilization }
 - optimizationOpportunities: [{ description, expectedSavings, implementationEffort }]`,
-      tools: ['task_queue', 'agent_invoke', 'workflow_trigger', 'approval_request', 'notification_send'],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          goal: { type: 'string' },
-          context: { type: 'object' },
-          availableAgents: { type: 'array', items: { type: 'string' } },
-          constraints: { type: 'object' },
-        },
-        required: ['goal', 'context'],
+    tools: ['task_queue', 'agent_invoke', 'workflow_trigger', 'approval_request', 'notification_send'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string' },
+        context: { type: 'object' },
+        availableAgents: { type: 'array', items: { type: 'string' } },
+        constraints: { type: 'object' },
       },
-      outputSchema: {
-        type: 'object',
-        properties: {
-          taskPlan: { type: 'array' },
-          executionStatus: { type: 'array' },
-          escalations: { type: 'array' },
-          resourceAllocation: { type: 'object' },
-          optimizationOpportunities: { type: 'array' },
-        },
+      required: ['goal', 'context'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        taskPlan: { type: 'array' },
+        executionStatus: { type: 'array' },
+        escalations: { type: 'array' },
+        resourceAllocation: { type: 'object' },
+        optimizationOpportunities: { type: 'array' },
       },
-      modelPreferences: ['gpt-4o', 'claude-3-5-sonnet'],
-      budget: { maxTokens: 4000, maxCost: 0.25 },
-      permissions: {
-        canRead: ['*'],
-        canWrite: ['agent_runs', 'workflows', 'approvals', 'notifications'],
-        canAccessIntegrations: ['*'],
-        canExecuteWorkflows: ['*'],
-        requiresApprovalFor: ['high_cost_operations', 'external_communications', 'data_deletion'],
-      },
-      isActive: true,
-    });
-  }
-
-  registerAgent(agent: AgentDefinition) {
-    this.agents.set(agent.id, agent);
-  }
-
-  getAgent(id: string): AgentDefinition | undefined {
-    return this.agents.get(id);
-  }
-
-  getAllAgents(): AgentDefinition[] {
-    return Array.from(this.agents.values()).filter(a => a.isActive);
-  }
-
-  getAgentsByRole(role: string): AgentDefinition[] {
-    return Array.from(this.agents.values()).filter(a => a.role === role && a.isActive);
-  }
-
-  async syncToDatabase(): Promise<void> {
-    const supabase = getSupabaseClient(this.env);
-
-    for (const agent of this.agents.values()) {
-      await supabase
-        .from('agent_definitions')
-        .upsert({
-          id: agent.id,
-          name: agent.name,
-          description: agent.description,
-          role: agent.role,
-          instructions: agent.instructions,
-          tools: agent.tools,
-          input_schema: agent.inputSchema,
-          output_schema: agent.outputSchema,
-          is_active: agent.isActive,
-        }, { onConflict: 'id' });
-    }
-  }
-
-  async loadFromDatabase(): Promise<void> {
-    const supabase = getSupabaseClient(this.env);
-
-    const { data } = await supabase
-      .from('agent_definitions')
-      .select('*')
-      .eq('is_active', true);
-
-    if (data) {
-      for (const row of data) {
-        this.agents.set(row.id, {
-          id: row.id,
-          name: row.name,
-          description: row.description,
-          role: row.role,
-          instructions: row.instructions,
-          tools: row.tools,
-          inputSchema: row.input_schema,
-          outputSchema: row.output_schema,
-          modelPreferences: row.model_preferences || [],
-          budget: row.budget || { maxTokens: 4000, maxCost: 0.25 },
-          permissions: row.permissions || {
-            canRead: [], canWrite: [], canAccessIntegrations: [], canExecuteWorkflows: [], requiresApprovalFor: []
-          },
-          isActive: row.is_active,
-        });
-      }
-    }
-  }
-}
-
-// Default agent configurations for quick setup
-export const DEFAULT_AGENT_CONFIGS = {
-  'business-strategy': {
-    name: 'Business Strategy Agent',
-    schedule: '0 9 * * MON', // Weekly Monday 9 AM
-    defaultParams: { timeframe: 'quarterly' },
+    },
+    taskType: 'reasoning',
+    budget: { maxTokens: 4000, maxCost: 0.25 },
+    permissions: {
+      canRead: ['*'],
+      canWrite: ['agent_runs', 'workflows', 'approvals', 'notifications'],
+      canAccessIntegrations: ['*'],
+      canExecuteWorkflows: ['*'],
+      requiresApprovalFor: ['high_cost_operations', 'external_communications', 'data_deletion'],
+    },
   },
-  'market-research': {
-    name: 'Market Research Agent',
-    schedule: '0 9 1 * *', // Monthly 1st 9 AM
-    defaultParams: { researchDepth: 'standard' },
-  },
-  'prospecting': {
-    name: 'Prospecting Agent',
-    schedule: '0 9 * * MON,WED,FRI', // MWF 9 AM
-    defaultParams: { count: 10 },
-  },
-  'content-strategy': {
-    name: 'Content Strategy Agent',
-    schedule: '0 9 1 * *', // Monthly 1st 9 AM
-    defaultParams: { timeframe: 'monthly' },
-  },
-  'analytics': {
-    name: 'Analytics Agent',
-    schedule: '0 9 * * MON', // Weekly Monday 9 AM
-    defaultParams: { timeframe: 'weekly' },
-  },
-  'customer-success': {
-    name: 'Customer Success Agent',
-    schedule: '0 9 * * MON', // Weekly Monday 9 AM
-    defaultParams: { period: 'weekly' },
-  },
-};
+];
+
+const byId = new Map(AGENTS.map((agent) => [agent.id, agent]));
+
+export const getAgent = (id: string): AgentDefinition | undefined => byId.get(id);

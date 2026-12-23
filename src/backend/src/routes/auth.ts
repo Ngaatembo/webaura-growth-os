@@ -1,352 +1,173 @@
-import { Hono } from 'hono';
-import { createMiddleware } from 'hono/factory';
-import { getSupabaseClient } from '../lib/supabase';
-import { sign, verify } from 'hono/jwt';
-import { zValidator } from '@hono/zod-validator';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
+import { audit, auditStatement } from '../lib/audit';
+import { authenticate, createSession, extendSession, membershipsOf, requireUser, signToken, throttle } from '../lib/auth';
+import { dbErrorIncludes, now } from '../lib/d1';
+import { email, id, password, required, text } from '../lib/fields';
+import { AppError, parseBody } from '../lib/http';
+import { hashPassword, verifyPassword } from '../lib/passwords';
 import type { AppEnv } from '../lib/types';
 
-const authRoutes = new Hono<AppEnv>();
+export const authRoutes = new Hono<AppEnv>();
 
-// Supabase infers a to-one relation such as `tenants(name, slug)` as an array.
-// Normalise it so callers can read a single tenant's fields safely.
-type TenantInfo = { name: string; slug: string };
-function tenantInfo(value: unknown): TenantInfo | null {
-  if (Array.isArray(value)) return (value[0] as TenantInfo) ?? null;
-  return (value as TenantInfo) ?? null;
+const slug = z.string().trim().toLowerCase().min(2).max(60).regex(/^[a-z0-9][a-z0-9-]*$/, 'may only contain letters, numbers and dashes');
+const QUARTER_HOUR = 15 * 60;
+
+// Cloudflare sets this header itself, so a client cannot forge it.
+const clientIp = (c: Context) => c.req.header('CF-Connecting-IP') ?? 'local';
+
+async function describeUser(db: D1Database, userId: string, tenantId: string | null) {
+  const user = await db
+    .prepare('SELECT id, email, first_name, last_name, avatar_url, is_platform_admin FROM users WHERE id = ?')
+    .bind(userId)
+    .first<Record<string, any>>();
+  if (!user) throw new AppError(401, 'Session expired');
+  const all = await membershipsOf(db, userId);
+  const active = all.filter((row) => row.status === 'active');
+  const current = active.find((row) => row.tenant_id === tenantId) ?? null;
+  return {
+    id: user.id,
+    email: user.email,
+    firstName: user.first_name,
+    lastName: user.last_name,
+    avatarUrl: user.avatar_url,
+    isPlatformAdmin: user.is_platform_admin === 1,
+    tenantId: current?.tenant_id ?? null,
+    role: current?.role ?? null,
+    memberships: active.map((row) => ({ tenantId: row.tenant_id, role: row.role, tenantName: row.tenant_name, tenantSlug: row.tenant_slug })),
+    invitations: all.filter((row) => row.status === 'pending').map((row) => ({ id: row.id, role: row.role, tenantName: row.tenant_name })),
+  };
 }
 
-// Validation schemas
-const registerSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8),
-  firstName: z.string().min(1),
-  lastName: z.string().min(1),
-  tenantName: z.string().min(1).optional(),
-  tenantSlug: z.string().min(1).optional(),
-});
+async function issue(c: Context<AppEnv>, userId: string, sessionId: string, tenantId: string | null) {
+  const user = await describeUser(c.env.WEBAURA_DB, userId, tenantId);
+  return { token: await signToken(c.env, userId, sessionId, user.tenantId), user };
+}
 
-const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
-});
-
-// Register endpoint
-authRoutes.post('/register', zValidator('json', registerSchema), async (c) => {
-  const { email, password, firstName, lastName, tenantName, tenantSlug } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  try {
-    // Create user in Supabase Auth
-    const { data: authData, error: authError } = await supabase.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-      user_metadata: {
-        first_name: firstName,
-        last_name: lastName,
-      },
-    });
-
-    if (authError) {
-      return c.json({ error: authError.message }, 400);
-    }
-
-    const userId = authData.user.id;
-
-    // Create tenant if provided
-    let tenantId: string | null = null;
-    if (tenantName && tenantSlug) {
-      const { data: tenant, error: tenantError } = await supabase
-        .from('tenants')
-        .insert({
-          name: tenantName,
-          slug: tenantSlug,
-          business_type: 'other',
-        })
-        .select()
-        .single();
-
-      if (tenantError) {
-        // Clean up auth user if tenant creation fails
-        await supabase.auth.admin.deleteUser(userId);
-        return c.json({ error: tenantError.message }, 400);
-      }
-      tenantId = tenant.id;
-
-      // Create owner membership
-      const { error: membershipError } = await supabase
-        .from('memberships')
-        .insert({
-          tenant_id: tenantId,
-          user_id: userId,
-          role: 'owner',
-          status: 'active',
-        });
-
-      if (membershipError) {
-        // Clean up
-        await supabase.from('tenants').delete().eq('id', tenantId);
-        await supabase.auth.admin.deleteUser(userId);
-        return c.json({ error: membershipError.message }, 400);
-      }
-    }
-
-    // Generate JWT token
-    const token = await sign(
-      {
-        sub: userId,
-        email,
-        tenant_id: tenantId,
-        role: tenantId ? 'owner' : 'user',
-        iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7, // 7 days
-      },
-      c.env.JWT_SECRET
-    );
-
-    return c.json({
-      token,
-      user: {
-        id: userId,
-        email,
-        firstName,
-        lastName,
-        tenantId,
-      },
-    });
-  } catch (error) {
-    console.error('Registration error:', error);
-    return c.json({ error: 'Internal server error' }, 500);
+authRoutes.post('/register', async (c) => {
+  await throttle(c.env.WEBAURA_DB, `register:${clientIp(c)}`, 10, 3600);
+  const input = await parseBody(
+    c,
+    z.object({ email, password, first_name: required(100), last_name: required(100), tenant_name: text(255), tenant_slug: z.preprocess((value) => value || undefined, slug.optional()) }),
+  );
+  const db = c.env.WEBAURA_DB;
+  const userId = crypto.randomUUID();
+  const time = now();
+  const statements = [
+    db
+      .prepare('INSERT INTO users (id, email, password_hash, first_name, last_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(userId, input.email, await hashPassword(input.password), input.first_name, input.last_name, time, time),
+  ];
+  let tenantId: string | null = null;
+  if (input.tenant_name) {
+    tenantId = crypto.randomUUID();
+    const base = input.tenant_name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    statements.push(...createTenantStatements(db, tenantId, { name: input.tenant_name, slug: input.tenant_slug ?? `${base || 'workspace'}-${tenantId.slice(0, 6)}` }, userId));
   }
-});
-
-// Login endpoint
-authRoutes.post('/login', zValidator('json', loginSchema), async (c) => {
-  const { email, password } = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
+  // One batch is one transaction: never a user without their workspace.
   try {
-    // Sign in with Supabase
-    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    if (authError) {
-      return c.json({ error: 'Invalid credentials' }, 401);
-    }
-
-    const userId = authData.user.id;
-
-    // Get user's active memberships
-    const { data: memberships, error: membershipError } = await supabase
-      .from('memberships')
-      .select('tenant_id, role, tenants(name, slug)')
-      .eq('user_id', userId)
-      .eq('status', 'active');
-
-    if (membershipError) {
-      return c.json({ error: membershipError.message }, 500);
-    }
-
-    // Default to first membership or null
-    const activeMembership = memberships?.[0];
-    const tenantId = activeMembership?.tenant_id || null;
-    const role = activeMembership?.role || 'user';
-
-    // Generate JWT token
-    const token = await sign(
-      {
-        sub: userId,
-        email,
-        tenant_id: tenantId,
-        role,
-        iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7, // 7 days
-      },
-      c.env.JWT_SECRET
-    );
-
-    return c.json({
-      token,
-      user: {
-        id: userId,
-        email,
-        firstName: authData.user.user_metadata?.first_name,
-        lastName: authData.user.user_metadata?.last_name,
-        tenantId,
-        role,
-        memberships: memberships?.map(m => {
-          const tenant = tenantInfo(m.tenants);
-          return {
-            tenantId: m.tenant_id,
-            role: m.role,
-            tenantName: tenant?.name,
-            tenantSlug: tenant?.slug,
-          };
-        }),
-      },
-    });
+    await db.batch(statements);
   } catch (error) {
-    console.error('Login error:', error);
-    return c.json({ error: 'Internal server error' }, 500);
+    if (dbErrorIncludes(error, 'tenants.slug')) throw new AppError(409, 'That workspace address is taken');
+    if (dbErrorIncludes(error, 'UNIQUE')) throw new AppError(409, 'An account with this email already exists');
+    throw error;
   }
+  return c.json(await issue(c, userId, await createSession(c.env, userId), tenantId), 201);
 });
 
-// Refresh token endpoint
+export function createTenantStatements(
+  db: D1Database,
+  tenantId: string,
+  data: { name: string; slug: string; business_type?: string | null; industry?: string | null; website?: string | null },
+  ownerId: string,
+): D1PreparedStatement[] {
+  const time = now();
+  return [
+    db
+      .prepare('INSERT INTO tenants (id, name, slug, business_type, industry, website, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(tenantId, data.name, data.slug, data.business_type ?? 'other', data.industry ?? null, data.website ?? null, time, time),
+    db
+      .prepare("INSERT INTO memberships (id, tenant_id, user_id, role, status, created_at, updated_at) VALUES (?, ?, ?, 'owner', 'active', ?, ?)")
+      .bind(crypto.randomUUID(), tenantId, ownerId, time, time),
+    auditStatement(db, tenantId, { type: 'user', id: ownerId }, 'tenant.created', { type: 'tenant', id: tenantId }),
+  ];
+}
+
+authRoutes.post('/login', async (c) => {
+  const db = c.env.WEBAURA_DB;
+  const input = await parseBody(c, z.object({ email, password: z.string().min(1).max(200) }));
+  const ip = clientIp(c);
+  await throttle(db, `login-ip:${ip}`, 50, QUARTER_HOUR);
+  await throttle(db, `login:${input.email}:${ip}`, 10, QUARTER_HOUR);
+  // Guards one account against guesses from many addresses.
+  await throttle(db, `login-email:${input.email}`, 100, QUARTER_HOUR);
+
+  const user = await db.prepare('SELECT id, password_hash FROM users WHERE lower(email) = ?').bind(input.email).first<{ id: string; password_hash: string }>();
+  if (!(await verifyPassword(input.password, user?.password_hash ?? null)) || !user) throw new AppError(401, 'Invalid credentials');
+
+  const [first] = (await membershipsOf(db, user.id)).filter((row) => row.status === 'active');
+  return c.json(await issue(c, user.id, await createSession(c.env, user.id), first?.tenant_id ?? null));
+});
+
 authRoutes.post('/refresh', async (c) => {
-  const authHeader = c.req.header('Authorization');
-  if (!authHeader?.startsWith('Bearer ')) {
-    return c.json({ error: 'Missing token' }, 401);
-  }
-
-  const token = authHeader.slice(7);
-  const supabase = getSupabaseClient(c.env);
-
-  try {
-    const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
-    const userId = payload.sub as string;
-
-    // Verify user still exists and is active
-    const { data: user, error: userError } = await supabase.auth.admin.getUserById(userId);
-    if (userError || !user) {
-      return c.json({ error: 'User not found' }, 401);
-    }
-
-    // Get current memberships
-    const { data: memberships } = await supabase
-      .from('memberships')
-      .select('tenant_id, role, tenants(name, slug)')
-      .eq('user_id', userId)
-      .eq('status', 'active');
-
-    const activeMembership = memberships?.[0];
-    const tenantId = activeMembership?.tenant_id || payload.tenant_id;
-    const role = activeMembership?.role || payload.role;
-
-    // Generate new token
-    const newToken = await sign(
-      {
-        sub: userId,
-        email: payload.email,
-        tenant_id: tenantId,
-        role,
-        iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7,
-      },
-      c.env.JWT_SECRET
-    );
-
-    return c.json({ token });
-  } catch (error) {
-    return c.json({ error: 'Invalid token' }, 401);
-  }
+  const { user, tenantId } = await authenticate(c);
+  await extendSession(c.env.WEBAURA_DB, user.sessionId);
+  return c.json(await issue(c, user.id, user.sessionId, tenantId));
 });
 
-// Switch tenant endpoint
-authRoutes.post('/switch-tenant', zValidator('json', z.object({ tenantId: z.string().uuid() })), async (c) => {
-  const { tenantId } = c.req.valid('json');
-  const authHeader = c.req.header('Authorization');
-
-  if (!authHeader?.startsWith('Bearer ')) {
-    return c.json({ error: 'Missing token' }, 401);
-  }
-
-  const token = authHeader.slice(7);
-  const supabase = getSupabaseClient(c.env);
-
-  try {
-    const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
-    const userId = payload.sub as string;
-
-    // Verify membership
-    const { data: membership } = await supabase
-      .from('memberships')
-      .select('role, tenants(name, slug)')
-      .eq('user_id', userId)
-      .eq('tenant_id', tenantId)
-      .eq('status', 'active')
-      .single();
-
-    if (!membership) {
-      return c.json({ error: 'Not a member of this tenant' }, 403);
-    }
-
-    // Generate new token with new tenant
-    const newToken = await sign(
-      {
-        sub: userId,
-        email: payload.email,
-        tenant_id: tenantId,
-        role: membership.role,
-        iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7,
-      },
-      c.env.JWT_SECRET
-    );
-
-    return c.json({
-      token: newToken,
-      tenant: (() => {
-        const tenant = tenantInfo(membership.tenants);
-        return {
-          id: tenantId,
-          name: tenant?.name,
-          slug: tenant?.slug,
-          role: membership.role,
-        };
-      })(),
-    });
-  } catch (error) {
-    return c.json({ error: 'Failed to switch tenant' }, 500);
-  }
-});
-
-// Get current user
 authRoutes.get('/me', async (c) => {
-  const authHeader = c.req.header('Authorization');
-  if (!authHeader?.startsWith('Bearer ')) {
-    return c.json({ error: 'Missing token' }, 401);
-  }
-
-  const token = authHeader.slice(7);
-  const supabase = getSupabaseClient(c.env);
-
-  try {
-    const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
-    const userId = payload.sub as string;
-
-    const { data: user } = await supabase.auth.admin.getUserById(userId);
-
-    const { data: memberships } = await supabase
-      .from('memberships')
-      .select('tenant_id, role, tenants(name, slug)')
-      .eq('user_id', userId)
-      .eq('status', 'active');
-
-    return c.json({
-      user: {
-        id: userId,
-        email: payload.email,
-        firstName: user?.user?.user_metadata?.first_name,
-        lastName: user?.user?.user_metadata?.last_name,
-        tenantId: payload.tenant_id,
-        role: payload.role,
-        memberships: memberships?.map(m => {
-          const tenant = tenantInfo(m.tenants);
-          return {
-            tenantId: m.tenant_id,
-            role: m.role,
-            tenantName: tenant?.name,
-            tenantSlug: tenant?.slug,
-          };
-        }),
-      },
-    });
-  } catch (error) {
-    return c.json({ error: 'Invalid token' }, 401);
-  }
+  const { user, tenantId } = await authenticate(c);
+  return c.json({ user: await describeUser(c.env.WEBAURA_DB, user.id, tenantId) });
 });
 
-export { authRoutes };
+authRoutes.use('/logout', requireUser);
+authRoutes.post('/logout', async (c) => {
+  await c.env.WEBAURA_DB.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?').bind(now(), c.get('user').sessionId).run();
+  return c.json({ success: true });
+});
+
+authRoutes.use('/switch-tenant', requireUser);
+authRoutes.post('/switch-tenant', async (c) => {
+  const user = c.get('user');
+  const { tenant_id: tenantId } = await parseBody(c, z.object({ tenant_id: id }));
+  const memberships = await membershipsOf(c.env.WEBAURA_DB, user.id);
+  if (!memberships.some((row) => row.tenant_id === tenantId && row.status === 'active')) throw new AppError(403, 'Not a member of this tenant');
+  return c.json(await issue(c, user.id, user.sessionId, tenantId));
+});
+
+authRoutes.use('/profile', requireUser);
+authRoutes.patch('/profile', async (c) => {
+  const { user, tenantId } = await authenticate(c);
+  const input = await parseBody(c, z.object({ first_name: required(100), last_name: required(100) }));
+  await c.env.WEBAURA_DB.prepare('UPDATE users SET first_name = ?, last_name = ?, updated_at = ? WHERE id = ?').bind(input.first_name, input.last_name, now(), user.id).run();
+  return c.json({ user: await describeUser(c.env.WEBAURA_DB, user.id, tenantId) });
+});
+
+authRoutes.use('/password', requireUser);
+authRoutes.post('/password', async (c) => {
+  const db = c.env.WEBAURA_DB;
+  const user = c.get('user');
+  await throttle(db, `password:${user.id}`, 10, QUARTER_HOUR);
+  const input = await parseBody(c, z.object({ current_password: z.string().min(1).max(200), new_password: password }));
+  const stored = await db.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first<string>('password_hash');
+  // 400, not 401: the UI treats 401 as "logged out".
+  if (!(await verifyPassword(input.current_password, stored))) throw new AppError(400, 'Current password is wrong');
+  const time = now();
+  await db.batch([
+    db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').bind(await hashPassword(input.new_password), time, user.id),
+    db.prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id <> ? AND revoked_at IS NULL').bind(time, user.id, user.sessionId),
+    auditStatement(db, null, { type: 'user', id: user.id }, 'user.password_changed', { type: 'user', id: user.id }),
+  ]);
+  return c.json({ success: true });
+});
+
+authRoutes.use('/invitations/*', requireUser);
+authRoutes.post('/invitations/:id/accept', async (c) => {
+  const user = c.get('user');
+  const row = await c.env.WEBAURA_DB.prepare("UPDATE memberships SET status = 'active', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'pending' RETURNING tenant_id")
+    .bind(now(), c.req.param('id'), user.id)
+    .first<{ tenant_id: string }>();
+  if (!row) throw new AppError(404, 'Invitation not found');
+  await audit(c.env.WEBAURA_DB, row.tenant_id, { type: 'user', id: user.id }, 'member.joined', { type: 'membership', id: c.req.param('id') });
+  return c.json(await issue(c, user.id, user.sessionId, row.tenant_id));
+});
