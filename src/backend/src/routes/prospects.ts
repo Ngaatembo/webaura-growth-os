@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { getSupabaseClient } from '../lib/supabase';
 import { TenantStore } from '../lib/d1';
 import { listProspects, pipelineSummary } from '../services/prospect-service';
 import type { AppEnv } from '../lib/types';
