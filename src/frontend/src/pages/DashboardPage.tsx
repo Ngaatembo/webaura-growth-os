@@ -7,11 +7,9 @@ import {
   FileText,
   Link2,
   Bot,
-  TrendingUp,
-  DollarSign,
-  Clock,
   ArrowUpRight,
   ArrowDownRight,
+  Building2,
 } from 'lucide-react';
 
 interface DashboardStats {

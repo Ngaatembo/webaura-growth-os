@@ -1,4 +1,4 @@
-import { Env } from '../index';
+import type { Env } from '../lib/types';
 
 interface ModelConfig {
   id: string;
@@ -13,8 +13,8 @@ interface AgentDefinition {
   role: string;
   instructions: string;
   tools: string[];
-  input_schema: Record<string, any>;
-  output_schema: Record<string, any>;
+  inputSchema: Record<string, any>;
+  outputSchema: Record<string, any>;
 }
 
 interface RunAgentOptions {
@@ -176,11 +176,11 @@ export class ModelRouter {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await response.json() as { error?: { message?: string } };
       throw new Error(`OpenAI error: ${error.error?.message || response.statusText}`);
     }
 
-    const data = await response.json();
+    const data = await response.json() as Record<string, any>;
     const content = data.choices[0]?.message?.content;
 
     return {
@@ -217,11 +217,11 @@ export class ModelRouter {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await response.json() as { error?: { message?: string } };
       throw new Error(`Anthropic error: ${error.error?.message || response.statusText}`);
     }
 
-    const data = await response.json();
+    const data = await response.json() as Record<string, any>;
     const content = data.content[0]?.text;
 
     return {
@@ -261,11 +261,11 @@ export class ModelRouter {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await response.json() as { error?: { message?: string } };
       throw new Error(`Google error: ${error.error?.message || response.statusText}`);
     }
 
-    const data = await response.json();
+    const data = await response.json() as Record<string, any>;
     const content = data.candidates[0]?.content?.parts[0]?.text;
 
     return {
@@ -309,11 +309,11 @@ export class ModelRouter {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await response.json() as { error?: { message?: string } };
       throw new Error(`OpenRouter error: ${error.error?.message || response.statusText}`);
     }
 
-    const data = await response.json();
+    const data = await response.json() as Record<string, any>;
     const content = data.choices[0]?.message?.content;
 
     return {

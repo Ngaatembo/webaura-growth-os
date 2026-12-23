@@ -1,4 +1,4 @@
-import { Env } from '../index';
+import type { Env } from '../lib/types';
 import { IntegrationService } from './integration-service';
 import { ModelRouter } from './model-router';
 import { getSupabaseClient } from '../lib/supabase';
@@ -843,7 +843,7 @@ export class WorkflowService {
     context: WorkflowContext,
     stepResults: Record<string, any>
   ): Promise<any> {
-    const condition = step.config.condition;
+    const condition: string = step.config.condition;
     // Simple condition evaluation - in production use a proper expression evaluator
     const result = eval(condition.replace(/\{\{(\w+)\}\}/g, (_, key) => {
       const value = stepResults[key] || context.input[key];

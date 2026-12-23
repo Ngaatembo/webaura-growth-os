@@ -3,7 +3,6 @@ import { useAuth } from '../hooks/useAuth';
 import { useState } from 'react';
 import {
   LayoutDashboard,
-  Users,
   Link2,
   Target,
   FileText,
@@ -97,7 +96,7 @@ export function Layout() {
           </nav>
 
           {/* Tenant switcher */}
-          {user?.memberships.length > 1 && (
+          {user && user.memberships.length > 1 && (
             <div className={`p-4 border-t border-gray-200 ${sidebarCollapsed ? 'hidden' : ''}`}>
               <label className="block text-xs font-medium text-gray-500 mb-2">Current Workspace</label>
               <select
@@ -207,7 +206,7 @@ export function Layout() {
                     <p className="text-xs text-gray-500">{user?.email}</p>
                   </div>
                   <div className="py-1">
-                    {user?.memberships.length > 1 && (
+                    {user && user.memberships.length > 1 && (
                       <>
                         <p className="px-4 py-2 text-xs font-medium text-gray-500 uppercase">Workspaces</p>
                         {user.memberships.map((m) => (

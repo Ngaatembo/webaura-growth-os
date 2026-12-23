@@ -2,8 +2,10 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { getSupabaseClient } from '../lib/supabase';
+import { encodeBase64, decodeBase64 } from '../lib/base64';
+import type { AppEnv } from '../lib/types';
 
-const integrationRoutes = new Hono<{ Bindings: { SUPABASE_URL: string; SUPABASE_ANON_KEY: string; SUPABASE_SERVICE_ROLE_KEY: string; JWT_SECRET: string } }>();
+const integrationRoutes = new Hono<AppEnv>();
 
 // Validation schemas
 const createIntegrationSchema = z.object({
@@ -173,9 +175,9 @@ integrationRoutes.post('/accounts', zValidator('json', connectAccountSchema), as
   }
 
   // Encrypt tokens before storage (in production, use proper encryption)
-  const encryptedAccessToken = Buffer.from(accountData.accessToken).toString('base64');
+  const encryptedAccessToken = encodeBase64(accountData.accessToken);
   const encryptedRefreshToken = accountData.refreshToken
-    ? Buffer.from(accountData.refreshToken).toString('base64')
+    ? encodeBase64(accountData.refreshToken)
     : null;
 
   const { data: account, error } = await supabase
@@ -321,14 +323,15 @@ integrationRoutes.get('/oauth/:provider/authorize', async (c) => {
     return c.json({ error: 'Unsupported provider' }, 400);
   }
 
-  const clientId = c.env[`${provider.toUpperCase()}_CLIENT_ID`];
-  const redirectUri = c.env[`${provider.toUpperCase()}_REDIRECT_URI`];
+  const env = c.env as unknown as Record<string, string | undefined>;
+  const clientId = env[`${provider.toUpperCase()}_CLIENT_ID`];
+  const redirectUri = env[`${provider.toUpperCase()}_REDIRECT_URI`];
 
   if (!clientId || !redirectUri) {
     return c.json({ error: 'Provider not configured' }, 500);
   }
 
-  const state = Buffer.from(JSON.stringify({ tenantId, integrationId })).toString('base64');
+  const state = encodeBase64(JSON.stringify({ tenantId, integrationId }));
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -356,7 +359,7 @@ integrationRoutes.get('/oauth/:provider/callback', async (c) => {
   }
 
   try {
-    const { tenantId, integrationId } = JSON.parse(Buffer.from(state, 'base64').toString());
+    const { tenantId, integrationId } = JSON.parse(decodeBase64(state));
 
     // Exchange code for tokens (provider-specific)
     const tokenResponse = await exchangeCodeForTokens(provider, code, c.env);
@@ -368,9 +371,9 @@ integrationRoutes.get('/oauth/:provider/callback', async (c) => {
     // Save connected account
     const supabase = getSupabaseClient(c.env);
 
-    const encryptedAccessToken = Buffer.from(tokenResponse.accessToken).toString('base64');
+    const encryptedAccessToken = encodeBase64(tokenResponse.accessToken);
     const encryptedRefreshToken = tokenResponse.refreshToken
-      ? Buffer.from(tokenResponse.refreshToken).toString('base64')
+      ? encodeBase64(tokenResponse.refreshToken)
       : null;
 
     await supabase

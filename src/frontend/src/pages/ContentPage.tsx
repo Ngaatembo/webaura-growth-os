@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../lib/api';
-import { FileText, Plus, Calendar, Filter, MoreVertical, Edit, Trash2, CheckCircle, Clock, Send, Loader2, ChevronDown } from 'lucide-react';
+import { FileText, Plus, Calendar, Filter, Edit, Trash2, CheckCircle, Clock, Send, Loader2, X } from 'lucide-react';
 
 interface ContentItem {
   id: string;
@@ -13,7 +13,7 @@ interface ContentItem {
   scheduled_at: string | null;
   published_at: string | null;
   engagement: Record<string, any> | null;
-  campaign: { name: string } | null;
+  campaign: { id: string; name: string } | null;
   created_at: string;
 }
 
@@ -54,6 +54,11 @@ const getPlatformIcon = (platform: string) => {
   return Icon || FileText;
 };
 
+function PlatformIcon({ platform, className }: { platform: string; className?: string }) {
+  const Icon = getPlatformIcon(platform);
+  return <span className={className}><Icon /></span>;
+}
+
 export function ContentPage() {
   const queryClient = useQueryClient();
   const [activeView, setActiveView] = useState<'list' | 'calendar'>('list');
@@ -61,16 +66,23 @@ export function ContentPage() {
   const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState<ContentItem | null>(null);
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    title: string;
+    content: string;
+    contentType: ContentItem['content_type'];
+    platform: string;
+    status: ContentItem['status'];
+    scheduledAt: string;
+    campaignId: string;
+  }>({
     title: '',
     content: '',
-    contentType: 'post' as const,
+    contentType: 'post',
     platform: '',
-    status: 'draft' as const,
+    status: 'draft',
     scheduledAt: '',
     campaignId: '',
   });
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
 
   const { data: contentData, isLoading } = useQuery({
     queryKey: ['content', statusFilter, platformFilter],
@@ -80,8 +92,8 @@ export function ContentPage() {
   const { data: campaignsData } = useQuery({
     queryKey: ['campaigns'],
     queryFn: () => apiClient.get<{ campaigns: Campaign[] }>('/content/campaigns'),
-    onSuccess: (data) => setCampaigns(data.campaigns),
   });
+  const campaigns = campaignsData?.campaigns ?? [];
 
   const createContentMutation = useMutation({
     mutationFn: (data: typeof formData) => apiClient.post('/content/items', data),
@@ -137,11 +149,7 @@ export function ContentPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const data = {
-      ...formData,
-      scheduledAt: formData.scheduledAt || undefined,
-      campaignId: formData.campaignId || undefined,
-    };
+    const data = { ...formData };
 
     if (editingItem) {
       updateContentMutation.mutate({ id: editingItem.id, data });
@@ -332,7 +340,7 @@ export function ContentPage() {
                       </td>
                       <td>
                         <div className="flex items-center gap-2">
-                          <getPlatformIcon(item.platform) className="text-gray-400" />
+                          <PlatformIcon platform={item.platform} className="text-gray-400" />
                           <span className="text-sm text-gray-600 capitalize">{item.platform}</span>
                         </div>
                       </td>

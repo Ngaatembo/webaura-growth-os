@@ -2,8 +2,9 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { getSupabaseClient } from '../lib/supabase';
+import type { AppEnv } from '../lib/types';
 
-const tenantRoutes = new Hono<{ Bindings: { SUPABASE_URL: string; SUPABASE_ANON_KEY: string; SUPABASE_SERVICE_ROLE_KEY: string; JWT_SECRET: string } }>();
+const tenantRoutes = new Hono<AppEnv>();
 
 // Validation schemas
 const createTenantSchema = z.object({

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../lib/api';
-import { Bot, Play, Loader2, FileText, ChevronDown, ChevronUp, Settings, Trash2, Copy } from 'lucide-react';
+import { Bot, Play, Loader2, FileText, Settings, Copy, X } from 'lucide-react';
 
 interface Agent {
   id: string;
@@ -56,7 +56,7 @@ export function AgentsPage() {
     queryFn: () => apiClient.get<{ agents: Agent[] }>('/agents'),
   });
 
-  const { data: runsData, isLoading: runsLoading } = useQuery({
+  const { data: runsData } = useQuery({
     queryKey: ['agent-runs'],
     queryFn: () => apiClient.get<{ runs: AgentRun[] }>('/agents/runs'),
   });
@@ -67,7 +67,7 @@ export function AgentsPage() {
   });
 
   const runAgentMutation = useMutation({
-    mutationFn: ({ agentId, input }: { agentId: string; input: Record<string, any> }) =>
+    mutationFn: ({ agentId, input }: { agentId: string; input: string }) =>
       apiClient.post('/agents/run', { agentId, input: JSON.parse(input) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] });

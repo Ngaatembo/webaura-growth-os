@@ -94,7 +94,7 @@ body {
 }
 
 .btn-primary {
-  @apply btn bg-primary text-white hover:bg-primary-hover focus:ring-primary;
+  @apply btn bg-primary text-white hover:bg-primary-700 focus:ring-primary;
 }
 
 .btn-secondary {

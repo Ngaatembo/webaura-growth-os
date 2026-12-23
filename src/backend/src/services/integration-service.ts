@@ -1,4 +1,4 @@
-import { Env } from '../index';
+import type { Env } from '../lib/types';
 import { ConnectorRegistry, ConnectedAccount } from './connector-registry';
 import { getSupabaseClient } from '../lib/supabase';
 

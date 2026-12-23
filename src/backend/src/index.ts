@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
+import type { MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 import { jwt } from 'hono/jwt';
-import { supabase } from './lib/supabase';
+import type { AppEnv } from './lib/types';
 import { authRoutes } from './routes/auth';
 import { tenantRoutes } from './routes/tenant';
 import { integrationRoutes } from './routes/integrations';
@@ -9,14 +10,7 @@ import { agentRoutes } from './routes/agents';
 import { prospectRoutes } from './routes/prospects';
 import { contentRoutes } from './routes/content';
 
-type Env = {
-  SUPABASE_URL: string;
-  SUPABASE_ANON_KEY: string;
-  SUPABASE_SERVICE_ROLE_KEY: string;
-  JWT_SECRET: string;
-};
-
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<AppEnv>();
 
 // CORS middleware
 app.use('*', cors({
@@ -29,10 +23,16 @@ app.use('*', cors({
 // Health check
 app.get('/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }));
 
-// JWT middleware for protected routes
-const jwtMiddleware = jwt({
-  secret: c => c.env.JWT_SECRET,
-});
+// JWT middleware for protected routes. The secret comes from the request's
+// bindings, so the middleware is created per request. Auth routes handle their
+// own credentials (login/register/refresh) and must stay public.
+const jwtMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.req.path.startsWith('/api/v1/auth')) {
+    return next();
+  }
+  const middleware = jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' });
+  return middleware(c, next);
+};
 
 // Apply JWT to protected routes
 app.use('/api/v1/*', jwtMiddleware);

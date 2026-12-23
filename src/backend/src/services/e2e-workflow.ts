@@ -1,4 +1,4 @@
-import { Env } from '../index';
+import type { Env } from '../lib/types';
 import { WorkflowService } from './workflow-service';
 import { AgentRegistry } from './agent-definitions';
 import { IntegrationService } from './integration-service';
@@ -249,7 +249,7 @@ export class E2EWorkflowService {
 
         return {
           scheduled: true,
-          followUpDays,
+          followUpDays: followupDays,
           message: `Follow-ups scheduled for ${followupDays} days after initial outreach`,
         };
       });

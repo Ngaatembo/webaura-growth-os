@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../hooks/useAuth';
 import { apiClient } from '../lib/api';
-import { Building2, Users, Mail, Phone, Globe, Save, Loader2, Plus, Edit, Trash2, Eye, EyeOff } from 'lucide-react';
+import { Building2, Users, Globe, Loader2, Plus, Edit, Trash2, DollarSign } from 'lucide-react';
 
 interface Tenant {
   id: string;
@@ -126,7 +126,7 @@ export function TenantPage() {
 
   const handleProfileChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
-    if (name === 'targetCustomers' || name === 'marketingGoals') {
+    if (name === 'target_customers' || name === 'marketing_goals') {
       setProfileData({ ...profileData, [name]: value.split(',').map(s => s.trim()).filter(Boolean) });
     } else {
       setProfileData({ ...profileData, [name]: value });
@@ -150,7 +150,7 @@ export function TenantPage() {
               } else {
                 updateTenantMutation.mutate({
                   name: tenant.tenant.name,
-                  businessType: tenant.tenant.business_type,
+                  business_type: tenant.tenant.business_type,
                   industry: tenant.tenant.industry,
                   website: tenant.tenant.website,
                 });
@@ -336,11 +336,11 @@ export function TenantPage() {
               <div className="border-b border-gray-200 pb-6">
                 <h3 className="text-lg font-semibold text-gray-900 mb-4">Brand Identity</h3>
                 <div>
-                  <label htmlFor="brandVoice" className="label">Brand Voice</label>
+                  <label htmlFor="brand_voice" className="label">Brand Voice</label>
                   <textarea
-                    id="brandVoice"
-                    name="brandVoice"
-                    value={profileData.brandVoice || tenant.businessProfile?.brand_voice || ''}
+                    id="brand_voice"
+                    name="brand_voice"
+                    value={profileData.brand_voice || tenant.businessProfile?.brand_voice || ''}
                     onChange={handleProfileChange}
                     className="textarea"
                     rows={3}
@@ -349,12 +349,12 @@ export function TenantPage() {
                   />
                 </div>
                 <div className="mt-4">
-                  <label htmlFor="logoUrl" className="label">Logo URL</label>
+                  <label htmlFor="logo_url" className="label">Logo URL</label>
                   <input
-                    id="logoUrl"
-                    name="logoUrl"
+                    id="logo_url"
+                    name="logo_url"
                     type="url"
-                    value={profileData.logoUrl || tenant.businessProfile?.logo_url || ''}
+                    value={profileData.logo_url || tenant.businessProfile?.logo_url || ''}
                     onChange={handleProfileChange}
                     className="input"
                     placeholder="https://example.com/logo.png"
@@ -366,8 +366,8 @@ export function TenantPage() {
               <div>
                 <h3 className="text-lg font-semibold text-gray-900 mb-4">Target Customers</h3>
                 <textarea
-                  name="targetCustomers"
-                  value={(profileData.targetCustomers || tenant.businessProfile?.target_customers || []).join(', ')}
+                  name="target_customers"
+                  value={(profileData.target_customers || tenant.businessProfile?.target_customers || []).join(', ')}
                   onChange={handleProfileChange}
                   className="textarea"
                   rows={3}
@@ -380,8 +380,8 @@ export function TenantPage() {
               <div>
                 <h3 className="text-lg font-semibold text-gray-900 mb-4">Marketing Goals</h3>
                 <textarea
-                  name="marketingGoals"
-                  value={(profileData.marketingGoals || tenant.businessProfile?.marketing_goals || []).join(', ')}
+                  name="marketing_goals"
+                  value={(profileData.marketing_goals || tenant.businessProfile?.marketing_goals || []).join(', ')}
                   onChange={handleProfileChange}
                   className="textarea"
                   rows={3}
@@ -404,10 +404,10 @@ export function TenantPage() {
                         website: tenant.businessProfile?.website || '',
                         phone: tenant.businessProfile?.phone || '',
                         address: tenant.businessProfile?.address || '',
-                        brandVoice: tenant.businessProfile?.brand_voice || '',
-                        logoUrl: tenant.businessProfile?.logo_url || '',
-                        targetCustomers: tenant.businessProfile?.target_customers || [],
-                        marketingGoals: tenant.businessProfile?.marketing_goals || [],
+                        brand_voice: tenant.businessProfile?.brand_voice || '',
+                        logo_url: tenant.businessProfile?.logo_url || '',
+                        target_customers: tenant.businessProfile?.target_customers || [],
+                        marketing_goals: tenant.businessProfile?.marketing_goals || [],
                       });
                       setEditing(true);
                     }}

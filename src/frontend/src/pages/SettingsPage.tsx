@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
-import { apiClient } from '../lib/api';
 import { User, Bell, Shield, Palette, Globe, Database, Loader2, Key, Moon, Sun, Monitor } from 'lucide-react';
 
 export function SettingsPage() {

@@ -4,8 +4,17 @@ import { getSupabaseClient } from '../lib/supabase';
 import { sign, verify } from 'hono/jwt';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
+import type { AppEnv } from '../lib/types';
 
-const authRoutes = new Hono<{ Bindings: { SUPABASE_URL: string; SUPABASE_ANON_KEY: string; SUPABASE_SERVICE_ROLE_KEY: string; JWT_SECRET: string } }>();
+const authRoutes = new Hono<AppEnv>();
+
+// Supabase infers a to-one relation such as `tenants(name, slug)` as an array.
+// Normalise it so callers can read a single tenant's fields safely.
+type TenantInfo = { name: string; slug: string };
+function tenantInfo(value: unknown): TenantInfo | null {
+  if (Array.isArray(value)) return (value[0] as TenantInfo) ?? null;
+  return (value as TenantInfo) ?? null;
+}
 
 // Validation schemas
 const registerSchema = z.object({
@@ -168,12 +177,15 @@ authRoutes.post('/login', zValidator('json', loginSchema), async (c) => {
         lastName: authData.user.user_metadata?.last_name,
         tenantId,
         role,
-        memberships: memberships?.map(m => ({
-          tenantId: m.tenant_id,
-          role: m.role,
-          tenantName: m.tenants?.name,
-          tenantSlug: m.tenants?.slug,
-        })),
+        memberships: memberships?.map(m => {
+          const tenant = tenantInfo(m.tenants);
+          return {
+            tenantId: m.tenant_id,
+            role: m.role,
+            tenantName: tenant?.name,
+            tenantSlug: tenant?.slug,
+          };
+        }),
       },
     });
   } catch (error) {
@@ -193,7 +205,7 @@ authRoutes.post('/refresh', async (c) => {
   const supabase = getSupabaseClient(c.env);
 
   try {
-    const payload = await verify(token, c.env.JWT_SECRET);
+    const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
     const userId = payload.sub as string;
 
     // Verify user still exists and is active
@@ -245,7 +257,7 @@ authRoutes.post('/switch-tenant', zValidator('json', z.object({ tenantId: z.stri
   const supabase = getSupabaseClient(c.env);
 
   try {
-    const payload = await verify(token, c.env.JWT_SECRET);
+    const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
     const userId = payload.sub as string;
 
     // Verify membership
@@ -276,12 +288,15 @@ authRoutes.post('/switch-tenant', zValidator('json', z.object({ tenantId: z.stri
 
     return c.json({
       token: newToken,
-      tenant: {
-        id: tenantId,
-        name: membership.tenants.name,
-        slug: membership.tenants.slug,
-        role: membership.role,
-      },
+      tenant: (() => {
+        const tenant = tenantInfo(membership.tenants);
+        return {
+          id: tenantId,
+          name: tenant?.name,
+          slug: tenant?.slug,
+          role: membership.role,
+        };
+      })(),
     });
   } catch (error) {
     return c.json({ error: 'Failed to switch tenant' }, 500);
@@ -299,7 +314,7 @@ authRoutes.get('/me', async (c) => {
   const supabase = getSupabaseClient(c.env);
 
   try {
-    const payload = await verify(token, c.env.JWT_SECRET);
+    const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
     const userId = payload.sub as string;
 
     const { data: user } = await supabase.auth.admin.getUserById(userId);
@@ -318,12 +333,15 @@ authRoutes.get('/me', async (c) => {
         lastName: user?.user?.user_metadata?.last_name,
         tenantId: payload.tenant_id,
         role: payload.role,
-        memberships: memberships?.map(m => ({
-          tenantId: m.tenant_id,
-          role: m.role,
-          tenantName: m.tenants?.name,
-          tenantSlug: m.tenants?.slug,
-        })),
+        memberships: memberships?.map(m => {
+          const tenant = tenantInfo(m.tenants);
+          return {
+            tenantId: m.tenant_id,
+            role: m.role,
+            tenantName: tenant?.name,
+            tenantSlug: tenant?.slug,
+          };
+        }),
       },
     });
   } catch (error) {

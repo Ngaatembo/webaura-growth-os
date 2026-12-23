@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../lib/api';
-import { Target, Plus, Search, Filter, MoreVertical, Edit, Trash2, Mail, Phone, MessageSquare, Loader2, ChevronDown } from 'lucide-react';
+import { Target, Plus, Search, Filter, Edit, Trash2, Loader2, X } from 'lucide-react';
 
 interface Prospect {
   id: string;
@@ -108,11 +108,7 @@ export function ProspectsPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const data = {
-      ...formData,
-      leadScore: formData.leadScore,
-      estimatedValue: formData.estimatedValue ? parseFloat(formData.estimatedValue) : null,
-    };
+    const data = { ...formData };
 
     if (editingProspect) {
       updateProspectMutation.mutate({ id: editingProspect.id, data });

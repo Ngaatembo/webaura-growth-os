@@ -1,4 +1,4 @@
-import { Env } from '../index';
+import type { Env } from '../lib/types';
 import { ModelRouter } from './model-router';
 import { getSupabaseClient } from '../lib/supabase';
 
@@ -370,8 +370,8 @@ export class BenchmarkService {
       role: 'Benchmark Agent',
       instructions: `Complete the following task: ${task.description}. Return results in JSON format.`,
       tools: [],
-      input_schema: { type: 'object', properties: {} },
-      output_schema: { type: 'object', properties: {} },
+      inputSchema: { type: 'object', properties: {} },
+      outputSchema: { type: 'object', properties: {} },
     };
 
     try {
@@ -393,8 +393,12 @@ export class BenchmarkService {
         success: true,
         output: result.output,
         latencyMs,
-        tokensUsed: result.usage,
-        cost: result.cost || 0,
+        tokensUsed: {
+          prompt: result.usage.promptTokens,
+          completion: result.usage.completionTokens,
+          total: result.usage.totalTokens,
+        },
+        cost: 0,
         scores,
         overallScore,
         timestamp: new Date().toISOString(),

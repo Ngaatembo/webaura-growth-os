@@ -8,6 +8,7 @@ export default {
     extend: {
       colors: {
         primary: {
+          DEFAULT: '#2563eb',
           50: '#eff6ff',
           500: '#3b82f6',
           600: '#2563eb',
@@ -15,19 +16,23 @@ export default {
           900: '#1e3a8a',
         },
         secondary: {
+          DEFAULT: '#6366f1',
           500: '#6366f1',
           600: '#5b21b6',
           700: '#4c1d95',
         },
         success: {
+          DEFAULT: '#10b981',
           500: '#10b981',
           600: '#059669',
         },
         warning: {
+          DEFAULT: '#f59e0b',
           500: '#f59e0b',
           600: '#d97706',
         },
         danger: {
+          DEFAULT: '#ef4444',
           500: '#ef4444',
           600: '#dc2626',
         },

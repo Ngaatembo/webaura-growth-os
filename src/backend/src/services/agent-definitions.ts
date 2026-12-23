@@ -1,4 +1,4 @@
-import { Env } from '../index';
+import type { Env } from '../lib/types';
 import { getSupabaseClient } from '../lib/supabase';
 
 export interface AgentDefinition {
@@ -882,14 +882,14 @@ Return JSON with:
           role: row.role,
           instructions: row.instructions,
           tools: row.tools,
-          input_schema: row.input_schema,
-          output_schema: row.output_schema,
-          model_preferences: row.model_preferences || [],
+          inputSchema: row.input_schema,
+          outputSchema: row.output_schema,
+          modelPreferences: row.model_preferences || [],
           budget: row.budget || { maxTokens: 4000, maxCost: 0.25 },
           permissions: row.permissions || {
             canRead: [], canWrite: [], canAccessIntegrations: [], canExecuteWorkflows: [], requiresApprovalFor: []
           },
-          is_active: row.is_active,
+          isActive: row.is_active,
         });
       }
     }

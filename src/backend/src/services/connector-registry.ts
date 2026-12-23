@@ -1,5 +1,6 @@
-import { Env } from '../index';
+import type { Env } from '../lib/types';
 import { getSupabaseClient } from '../lib/supabase';
+import { encodeBase64, decodeBase64 } from '../lib/base64';
 
 export interface ConnectorConfig {
   provider: string;
@@ -53,22 +54,35 @@ export interface RateLimitConfig {
   burstAllowance?: number;
 }
 
+// Shape of a `connected_accounts` row as returned by Supabase (snake_case).
 export interface ConnectedAccount {
   id: string;
-  tenantId: string;
-  integrationId: string;
+  tenant_id: string;
+  integration_id: string;
   provider: string;
-  accountId: string;
-  accountName: string;
-  accountEmail?: string;
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: string;
+  account_id: string;
+  account_name: string;
+  account_email?: string;
+  access_token: string;
+  refresh_token?: string;
+  expires_at?: string;
   scopes: string[];
   metadata: Record<string, any>;
   status: 'active' | 'expired' | 'revoked' | 'error';
-  lastSyncAt?: string;
-  lastError?: string;
+  last_sync_at?: string;
+  last_error?: string;
+}
+
+// Caller-supplied fields when connecting an account (camelCase API surface).
+export interface ConnectAccountInput {
+  accountId?: string;
+  accountName?: string;
+  accountEmail?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: string;
+  scopes?: string[];
+  metadata?: Record<string, any>;
 }
 
 export class ConnectorRegistry {
@@ -630,7 +644,7 @@ export class ConnectorRegistry {
     tenantId: string,
     integrationId: string,
     provider: string,
-    accountData: Partial<ConnectedAccount>
+    accountData: ConnectAccountInput
   ): Promise<ConnectedAccount> {
     const supabase = getSupabaseClient(this.env);
     const connector = this.getConnector(provider);
@@ -723,11 +737,16 @@ export class ConnectorRegistry {
     });
 
     if (!tokenResponse.ok) {
-      const error = await tokenResponse.json();
+      const error = await tokenResponse.json() as { error?: string; error_description?: string };
       throw new Error(`Token refresh failed: ${error.error_description || error.error}`);
     }
 
-    const tokens = await tokenResponse.json();
+    const tokens = await tokenResponse.json() as {
+      access_token: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+    };
 
     // Update stored tokens
     await supabase
@@ -787,7 +806,7 @@ export class ConnectorRegistry {
     });
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
+      const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
       throw new Error(`API request failed: ${response.status} ${error.error?.message || response.statusText}`);
     }
 
@@ -797,11 +816,11 @@ export class ConnectorRegistry {
   private encryptToken(token: string): string {
     // In production, use proper encryption (e.g., AES-256-GCM with Supabase Vault or Cloudflare Workers KV encryption)
     // For now, using base64 as placeholder
-    return Buffer.from(token).toString('base64');
+    return encodeBase64(token);
   }
 
   private decryptToken(encryptedToken: string): string {
-    return Buffer.from(encryptedToken, 'base64').toString('utf-8');
+    return decodeBase64(encryptedToken);
   }
 
   // OAuth URL generation
@@ -811,7 +830,7 @@ export class ConnectorRegistry {
       throw new Error(`Provider ${provider} does not support OAuth`);
     }
 
-    const state = Buffer.from(JSON.stringify({ tenantId, integrationId })).toString('base64');
+    const state = encodeBase64(JSON.stringify({ tenantId, integrationId }));
     const params = new URLSearchParams({
       client_id: connector.oauthConfig.clientId,
       redirect_uri: connector.oauthConfig.redirectUri,
@@ -840,7 +859,7 @@ export class ConnectorRegistry {
       throw new Error(`Provider ${provider} does not support OAuth`);
     }
 
-    const { tenantId, integrationId } = JSON.parse(Buffer.from(state, 'base64').toString());
+    const { tenantId, integrationId } = JSON.parse(decodeBase64(state));
 
     const tokenResponse = await fetch(connector.oauthConfig.tokenUrl, {
       method: 'POST',
@@ -855,11 +874,16 @@ export class ConnectorRegistry {
     });
 
     if (!tokenResponse.ok) {
-      const error = await tokenResponse.json();
+      const error = await tokenResponse.json() as { error?: string; error_description?: string };
       throw new Error(`Token exchange failed: ${error.error_description || error.error}`);
     }
 
-    const tokens = await tokenResponse.json();
+    const tokens = await tokenResponse.json() as {
+      access_token: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+    };
 
     // Fetch account info (provider-specific)
     const accountInfo = await this.fetchAccountInfo(provider, tokens.access_token, connector);

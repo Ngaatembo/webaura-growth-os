@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../lib/api';
-import { Link2, Plus, Trash2, CheckCircle, XCircle, AlertCircle, Loader2, ExternalLink, RefreshCw } from 'lucide-react';
+import { Link2, Plus, Trash2, CheckCircle, XCircle, AlertCircle, Loader2, RefreshCw, X } from 'lucide-react';
 
 interface Integration {
   id: string;
@@ -53,7 +53,6 @@ const getStatusBadge = (status: string) => {
 export function IntegrationsPage() {
   const queryClient = useQueryClient();
   const [showModal, setShowModal] = useState(false);
-  const [selectedIntegration, setSelectedIntegration] = useState<Integration | null>(null);
   const [newIntegration, setNewIntegration] = useState({
     provider: '',
     providerType: 'social',
