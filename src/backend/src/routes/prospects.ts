@@ -80,6 +80,42 @@ prospectRoutes.get('/', async (c) => {
   }
 });
 
+// Contacts (D1). Registered before /:id so the static path is not treated as an id.
+prospectRoutes.get('/contacts', async (c) => {
+  const tenantId = c.get('jwtPayload')?.tenant_id;
+  if (!tenantId) {
+    return c.json({ error: 'No tenant context' }, 400);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const prospectId = c.req.query('prospect_id');
+  const sql = 'SELECT ct.*, p.name AS prospect_name, p.company AS prospect_company FROM contacts ct LEFT JOIN prospects p ON p.id = ct.prospect_id AND p.tenant_id = ct.tenant_id WHERE ct.tenant_id = ?';
+  const rows = prospectId
+    ? await db.prepare(sql + ' AND ct.prospect_id = ? ORDER BY ct.created_at DESC').bind(tenantId, prospectId).all()
+    : await db.prepare(sql + ' ORDER BY ct.created_at DESC').bind(tenantId).all();
+  return c.json({ contacts: rows.results || [] });
+});
+
+prospectRoutes.post('/contacts', zValidator('json', createContactSchema), async (c) => {
+  const tenantId = c.get('jwtPayload')?.tenant_id;
+  if (!tenantId) {
+    return c.json({ error: 'No tenant context' }, 400);
+  }
+  const db = c.env.WEBAURA_DB;
+  if (!db) {
+    return c.json({ error: 'D1 database is not configured' }, 503);
+  }
+  const data = c.req.valid('json');
+  const id = crypto.randomUUID();
+  await db
+    .prepare('INSERT INTO contacts (id, tenant_id, prospect_id, first_name, last_name, email, phone, position, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, tenantId, data.prospectId ?? null, data.firstName, data.lastName, data.email ?? null, data.phone ?? null, data.position ?? null, data.notes ?? null)
+    .run();
+  return c.json({ contact: await db.prepare('SELECT * FROM contacts WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first() }, 201);
+});
+
 // Get prospect (D1)
 prospectRoutes.get('/:id', async (c) => {
   const tenantId = c.get('jwtPayload')?.tenant_id;
