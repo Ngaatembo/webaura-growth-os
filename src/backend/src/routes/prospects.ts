@@ -392,46 +392,7 @@ prospectRoutes.get('/conversations/:id', async (c) => {
   return c.json({ conversation });
 });
 
-// Send message
-prospectRoutes.post('/messages', zValidator('json', createMessageSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
 
-  const messageData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  // Verify conversation belongs to tenant
-  const { data: conversation } = await supabase
-    .from('conversations')
-    .select('id')
-    .eq('id', messageData.conversationId)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!conversation) {
-    return c.json({ error: 'Conversation not found' }, 404);
-  }
-
-  const { data: message, error } = await supabase
-    .from('messages')
-    .insert({ ...messageData, tenant_id: tenantId })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  // Update conversation timestamp
-  await supabase
-    .from('conversations')
-    .update({ updated_at: new Date().toISOString() })
-    .eq('id', messageData.conversationId);
-
-  return c.json({ message }, 201);
-});
 
 // Sales pipeline summary (D1)
 prospectRoutes.get('/pipeline/summary', async (c) => {
