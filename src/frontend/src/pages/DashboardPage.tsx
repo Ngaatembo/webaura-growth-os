@@ -192,7 +192,7 @@ export function DashboardPage() {
               <ActivityItem
                 key={`${event.operation_id}${event.status}${event.at}`}
                 icon={Send}
-                title={`WhatsApp message: ${event.status.replace('_', ' ').toLowerCase()}`}
+                title={`Message: ${event.status.replace('_', ' ').toLowerCase()}`}
                 description={event.reason ?? `by ${event.actor}`}
                 time={new Date(event.at).toLocaleString()}
                 color="primary"

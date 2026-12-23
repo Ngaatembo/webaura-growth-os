@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ChannelSettings } from '../components/ChannelSettings';
+import { useAuth } from '../hooks/useAuth';
 import { apiClient } from '../lib/api';
 import { Link2, Plus, Trash2, CheckCircle, XCircle, AlertCircle, Loader2, X } from 'lucide-react';
 
@@ -52,6 +54,7 @@ const getStatusBadge = (status: string) => {
 
 export function IntegrationsPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const [showModal, setShowModal] = useState(false);
   const [newIntegration, setNewIntegration] = useState({
     provider: '',
@@ -121,6 +124,8 @@ export function IntegrationsPage() {
           <Plus className="w-4 h-4 mr-2" /> Add Integration
         </button>
       </div>
+
+      {['owner', 'admin'].includes(user?.role ?? '') && <ChannelSettings integrations={integrations} />}
 
       {/* Integrations Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
