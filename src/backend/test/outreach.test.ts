@@ -230,6 +230,21 @@ describe('approval', () => {
     expect((await approve(operation, approver.token)).status).toBe(200);
   });
 
+  test('redirecting a message to a new number makes you its author', async () => {
+    stubFetch(happy());
+    const manager = await addMember(owner, 'manager');
+    const { operation } = await drafted();
+    await call('PATCH', `/prospects/contacts/${contactId}`, manager.token, { phone: '+263770000001' });
+    await call('POST', `/prospects/contacts/${contactId}/consent`, manager.token, { whatsappOptIn: true, source: 'x' });
+    await db.prepare("UPDATE operations SET status = 'APPROVED', approved_by = 'x', approved_payload_hash = payload_hash, last_actor_type = 'user' WHERE id = ?").bind(operation.id).run();
+    await db.prepare("UPDATE operations SET status = 'NEEDS_REVIEW' WHERE id = ?").bind(operation.id).run();
+    await call('POST', `/operations/${operation.id}/recheck`, manager.token, {});
+    await drain();
+    const again = (await reload(operation)).operation;
+    expect(again).toMatchObject({ status: 'VERIFIED', payload: { to: '+263770000001' } });
+    expect((await approve(again, manager.token)).body.code).toBe('SELF_APPROVAL');
+  });
+
   test('the database refuses to skip steps even if the code tried', async () => {
     stubFetch(happy());
     const { operation } = await drafted();
@@ -379,6 +394,13 @@ describe('webhooks', () => {
     expect((await webhook({ messages: [{ id: 'in.stop', from: '263771234567', type: 'text', text: { body: 'Stop.' }, timestamp: '1' }] })).status).toBe(200);
     const { contacts } = (await call('GET', '/prospects/contacts', owner.token)).body;
     expect(contacts.map((c: any) => Boolean(c.do_not_contact_at))).toEqual([true, true]);
+  });
+
+  test('an opt-out cannot be lost by editing the number away', async () => {
+    const employee = await addMember(owner, 'employee');
+    await call('POST', `/prospects/contacts/${contactId}/consent`, employee.token, { doNotContact: true });
+    expect((await call('PATCH', `/prospects/contacts/${contactId}`, employee.token, { phone: '+263770000001' })).status).toBe(403);
+    expect((await call('PATCH', `/prospects/contacts/${contactId}`, employee.token, { position: 'Owner' })).status).toBe(200);
   });
 
   test('cannot affect another tenant or unknown messages', async () => {

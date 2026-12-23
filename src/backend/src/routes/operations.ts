@@ -5,7 +5,7 @@ import { id, required, text } from '../lib/fields';
 import { AppError, filterParam, idempotencyKey, pagination, parseBody } from '../lib/http';
 import type { AppEnv } from '../lib/types';
 import { startRun } from '../services/agent-runtime';
-import { EDITED, approve, backToDraft, getOperation, reject, resolveReview, type Operation } from '../services/operations';
+import { approve, backToDraft, getOperation, reject, resolveReview, type Operation } from '../services/operations';
 import { WHATSAPP_MESSAGE } from '../services/outreach';
 import { enqueue } from '../services/runs';
 import { E164 } from '../services/whatsapp';
@@ -74,7 +74,7 @@ operationRoutes.post('/:id/revise', requireCapability('agents.run'), async (c) =
   const input = await parseBody(c, z.object({ text: required(4000) }));
   const current = await getOperation(store, c.req.param('id'));
   if (current.type !== WHATSAPP_MESSAGE) throw new AppError(409, 'This action cannot be edited');
-  const operation = await backToDraft(store, current.id, c.get('user').id, { ...current.payload, text: input.text }, EDITED);
+  const operation = await backToDraft(store, current.id, c.get('user').id, { ...current.payload, text: input.text }, 'Edited');
   await verifyAgain(c, operation);
   return answer(c, operation);
 });

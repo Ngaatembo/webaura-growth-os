@@ -105,18 +105,17 @@ export async function reject(store: TenantStore, id: string, userId: string, rea
   return move(store, operation, 'REJECTED', { type: 'user', id: userId }, reason, {}, operation.status === 'APPROVED' ? { claimed_at: null } : {});
 }
 
-export const EDITED = 'Edited';
-
 // Any edit, or a request to check again, restarts verification from scratch.
 export async function backToDraft(store: TenantStore, id: string, userId: string, payload: Row | null, reason: string): Promise<Operation> {
   const operation = await getOperation(store, id);
   assertNotSent(operation);
   const next = payload ?? operation.payload;
+  const hash = await hashPayload(next);
   return move(store, operation, 'DRAFT', { type: 'user', id: userId }, reason, {
-    // Whoever edits the content is now its author, for the second-person rule.
-    ...(reason === EDITED ? { requested_by: userId } : {}),
+    // Whoever changes the text or the recipient is now its author, for the second-person rule.
+    ...(hash !== operation.payload_hash ? { requested_by: userId } : {}),
     payload: next,
-    payload_hash: await hashPayload(next),
+    payload_hash: hash,
     verification: null,
     checks_passed: 0,
     approved_by: null,

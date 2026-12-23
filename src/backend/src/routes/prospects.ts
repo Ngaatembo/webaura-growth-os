@@ -81,12 +81,14 @@ prospectRoutes.post('/contacts', requireCapability('crm.write'), async (c) => {
 });
 
 prospectRoutes.patch('/contacts/:id', requireCapability('crm.write'), async (c) => {
-  const { store } = c.get('tenant');
+  const { store, can } = c.get('tenant');
   const contact = await store.get('contacts', c.req.param('id'));
   if (!contact) throw new AppError(404, 'Contact not found');
   const input = await parseBody(c, z.object({ first_name: required(100).optional(), last_name: required(100).optional(), ...contactFields }));
   // Consent was given for a number, not a person. A new number needs its own.
   const newPhone = input.phone !== undefined && input.phone !== contact.phone;
+  // The opt-out belongs to the number, so moving the number away would erase it.
+  if (newPhone && contact.do_not_contact_at && !can('approve')) throw new AppError(403, 'This contact opted out. Someone who can approve must change the number.');
   await linked(store.update('contacts', contact.id, { ...input, ...(newPhone ? { whatsapp_opt_in_at: null, whatsapp_opt_in_source: null } : {}) }));
   return c.json({ contact: await store.get('contacts', contact.id) });
 });

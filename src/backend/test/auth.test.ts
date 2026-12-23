@@ -94,6 +94,15 @@ describe('roles', () => {
     expect((await call('POST', `/auth/invitations/${invited.body.member.id}/accept`, guest.token)).body.user.role).toBe('admin');
   });
 
+  test('an invitation cannot be forced through by switching it off and on', async () => {
+    const owner = await newOwner();
+    const guest = await newOwner('Guest Co');
+    const { member } = (await call('POST', '/tenants/members', owner.token, { email: guest.email, role: 'employee' })).body;
+    expect((await call('PATCH', `/tenants/members/${member.id}`, owner.token, { status: 'inactive' })).status).toBe(409);
+    await call('PATCH', `/tenants/members/${member.id}`, owner.token, { status: 'active' });
+    expect((await call('POST', '/auth/switch-tenant', guest.token, { tenantId: owner.tenantId })).status).toBe(403);
+  });
+
   test('an admin cannot touch the owner, another admin, or themself', async () => {
     const owner = await newOwner();
     const admin = await addMember(owner, 'admin');

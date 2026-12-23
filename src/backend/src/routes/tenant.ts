@@ -124,7 +124,7 @@ tenantRoutes.patch('/members/:id', requireCapability('members.manage'), async (c
   const member = await manageableMember(c, c.req.param('id'));
   if (input.role === 'admin' && role !== 'owner') throw new AppError(403, 'Only an owner can add an admin');
   // Joining is the invited person's decision.
-  if (member.status === 'pending' && input.status === 'active') throw new AppError(409, 'The invitation has not been accepted yet');
+  if (member.status === 'pending' && input.status) throw new AppError(409, 'The invitation has not been accepted yet');
   if (!(await store.update('memberships', member.id, input, { role: member.role, status: member.status }))) throw new AppError(409, 'The member changed. Reload and try again.');
   await audit(c.env.WEBAURA_DB, id, actor(c), 'member.updated', { type: 'membership', id: member.id }, { from: { role: member.role, status: member.status }, to: input });
   return c.json({ member: await store.get('memberships', member.id) });
