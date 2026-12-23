@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { getSupabaseClient } from '../lib/supabase';
 import type { AppEnv } from '../lib/types';
 
 const tenantRoutes = new Hono<AppEnv>();

@@ -284,49 +284,4 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
   }
 });
 
-// List agent runs
-agentRoutes.get('/runs', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const supabase = getSupabaseClient(c.env);
-  const limit = parseInt(c.req.query('limit') || '50');
-  const offset = parseInt(c.req.query('offset') || '0');
-
-  const { data: runs } = await supabase
-    .from('agent_runs')
-    .select('*, agent_definitions(name, role)')
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-
-  return c.json({ runs });
-});
-
-// Get agent run
-agentRoutes.get('/runs/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: run } = await supabase
-    .from('agent_runs')
-    .select('*, agent_definitions(name, role)')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!run) {
-    return c.json({ error: 'Run not found' }, 404);
-  }
-
-  return c.json({ run });
-});
-
 export { agentRoutes };
