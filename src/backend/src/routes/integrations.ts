@@ -3,6 +3,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { encodeBase64, decodeBase64 } from '../lib/base64';
 import { encryptToken } from '../lib/token-crypto';
+import { exchangeCodeForTokens } from '../services/oauth-exchange';
 import type { AppEnv } from '../lib/types';
 
 const integrationRoutes = new Hono<AppEnv>();
@@ -375,33 +376,44 @@ integrationRoutes.get('/oauth/:provider/callback', async (c) => {
   try {
     const { tenantId, integrationId } = JSON.parse(decodeBase64(state));
 
-    // Exchange code for tokens (provider-specific)
-    const tokenResponse = await exchangeCodeForTokens(provider, code, c.env);
+    // Exchange the code for tokens, then store the credential encrypted.
+    const db = c.env.WEBAURA_DB;
+    if (!db || !c.env.TOKEN_ENCRYPTION_KEY) {
+      return c.redirect(`${c.env.APP_URL}/integrations?error=not_configured`);
+    }
+    const integration = await db
+      .prepare('SELECT id, provider FROM integrations WHERE id = ? AND tenant_id = ?')
+      .bind(integrationId, tenantId)
+      .first<{ id: string; provider: string }>();
+    if (!integration) {
+      return c.redirect(`${c.env.APP_URL}/integrations?error=integration_not_found`);
+    }
 
+    const tokenResponse = await exchangeCodeForTokens(provider, code, c.env as unknown as Record<string, string | undefined>);
     if (!tokenResponse.success) {
       return c.redirect(`${c.env.APP_URL}/integrations?error=token_exchange_failed`);
     }
 
-    // No real per-provider token exchange exists yet, so nothing is stored.
-    return c.redirect(`${c.env.APP_URL}/integrations?error=not_implemented`);
+    const encryptedAccessToken = await encryptToken(tokenResponse.accessToken, c.env.TOKEN_ENCRYPTION_KEY);
+    const encryptedRefreshToken = tokenResponse.refreshToken
+      ? await encryptToken(tokenResponse.refreshToken, c.env.TOKEN_ENCRYPTION_KEY)
+      : null;
+
+    await db.batch([
+      db
+        .prepare('INSERT INTO connected_accounts (id, tenant_id, integration_id, provider, account_id, account_name, access_token, refresh_token, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(crypto.randomUUID(), tenantId, integrationId, integration.provider, provider + '-account', provider + ' account', encryptedAccessToken, encryptedRefreshToken, tokenResponse.expiresAt),
+      db
+        .prepare("UPDATE integrations SET status = 'connected', last_sync_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?")
+        .bind(integrationId, tenantId),
+    ]);
+
+    return c.redirect(`${c.env.APP_URL}/integrations?success=true`);
   } catch (err) {
     return c.redirect(`${c.env.APP_URL}/integrations?error=callback_failed`);
   }
 });
 
-// Token exchange is NOT implemented. Returning a failure stops the callback
-// from ever storing fake credentials as a connected account.
-async function exchangeCodeForTokens(_provider: string, _code: string, _env: any) {
-  return {
-    success: false as const,
-    accessToken: '',
-    refreshToken: '',
-    expiresAt: '',
-    accountId: '',
-    accountName: '',
-    accountEmail: '',
-    scopes: [] as string[],
-  };
-}
+
 
 export { integrationRoutes };
