@@ -6,7 +6,9 @@ import { AppError, filterParam, idempotencyKey, pagination, parseBody } from '..
 import type { AppEnv } from '../lib/types';
 import { startRun } from '../services/agent-runtime';
 import { approve, backToDraft, getOperation, reject, resolveReview, type Operation } from '../services/operations';
-import { WHATSAPP_MESSAGE } from '../services/outreach';
+import { hasOptedOut } from '../services/checks';
+import { emailSender } from '../services/email';
+import { CHANNELS, channelOf, messagePayload } from '../services/outreach';
 import { enqueue } from '../services/runs';
 import { E164 } from '../services/whatsapp';
 import { presentRun } from './agents';
@@ -18,13 +20,19 @@ outreachRoutes.use('*', requireTenant);
 // draft is ready.
 outreachRoutes.post('/drafts', requireCapability('agents.run'), async (c) => {
   const { store, id: tenantId } = c.get('tenant');
-  const input = await parseBody(c, z.object({ contact_id: id, goal: required(2000) }));
+  const input = await parseBody(c, z.object({ contact_id: id, channel: z.enum(CHANNELS).default('whatsapp'), goal: required(2000) }));
   const contact = await store.get('contacts', input.contact_id);
   if (!contact) throw new AppError(404, 'Contact not found');
   // Checked again before sending; checked here so we do not pay for a useless draft.
-  if (!E164.test(contact.phone ?? '')) throw new AppError(422, 'The contact needs a phone number in international format', 'NO_PHONE');
-  if (contact.do_not_contact_at) throw new AppError(422, 'This contact asked not to be contacted', 'OPTED_OUT');
-  if (!contact.whatsapp_opt_in_at) throw new AppError(422, 'Record the contact’s WhatsApp consent first', 'NO_CONSENT');
+  if (await hasOptedOut(store, contact)) throw new AppError(422, 'This contact asked not to be contacted', 'OPTED_OUT');
+  if (input.channel === 'email') {
+    if (!contact.email) throw new AppError(422, 'The contact needs an email address', 'NO_EMAIL');
+    if (!contact.email_opt_in_at) throw new AppError(422, 'Record the contact’s consent to email first', 'NO_CONSENT');
+    if (!(await emailSender(store))) throw new AppError(422, 'Fill in the email sender details under Integrations first', 'NO_SENDER');
+  } else {
+    if (!E164.test(contact.phone ?? '')) throw new AppError(422, 'The contact needs a phone number in international format', 'NO_PHONE');
+    if (!contact.whatsapp_opt_in_at) throw new AppError(422, 'Record the contact’s WhatsApp consent first', 'NO_CONSENT');
+  }
   await throttle(c.env.WEBAURA_DB, `agent-run:${tenantId}`, 60, 60);
   const { run, created } = await startRun(c.env, store, {
     agentId: 'sales',
@@ -71,20 +79,23 @@ operationRoutes.post('/:id/reject', requireCapability('approve'), async (c) => {
 // An edit goes back through every check and needs a new approval.
 operationRoutes.post('/:id/revise', requireCapability('agents.run'), async (c) => {
   const { store } = c.get('tenant');
-  const input = await parseBody(c, z.object({ text: required(4000) }));
+  const input = await parseBody(c, z.object({ text: required(4000), subject: required(500).optional() }));
   const current = await getOperation(store, c.req.param('id'));
-  if (current.type !== WHATSAPP_MESSAGE) throw new AppError(409, 'This action cannot be edited');
-  const operation = await backToDraft(store, current.id, c.get('user').id, { ...current.payload, text: input.text }, 'Edited');
+  const channel = channelOf(current.type);
+  if (!channel) throw new AppError(409, 'This action cannot be edited');
+  const operation = await backToDraft(store, current.id, c.get('user').id, { ...current.payload, text: input.text, ...(channel === 'email' && input.subject ? { subject: input.subject } : {}) }, 'Edited');
   await verifyAgain(c, operation);
   return answer(c, operation);
 });
 
-// Same content, checked against the contact as it is now (new number, new consent).
+// Same content, checked against the contact as it is now (new number, new
+// consent) and, for email, the sender as it is now.
 operationRoutes.post('/:id/recheck', requireCapability('agents.run'), async (c) => {
   const { store } = c.get('tenant');
   const current = await getOperation(store, c.req.param('id'));
   const contact = current.contact_id ? await store.get('contacts', current.contact_id) : null;
-  const payload = contact ? { ...current.payload, to: contact.phone, first_name: contact.first_name } : null;
+  const channel = channelOf(current.type);
+  const payload = contact && channel ? await messagePayload(store, channel, contact, current.payload) : null;
   const operation = await backToDraft(store, current.id, c.get('user').id, payload, 'Checked again');
   await verifyAgain(c, operation);
   return answer(c, operation);

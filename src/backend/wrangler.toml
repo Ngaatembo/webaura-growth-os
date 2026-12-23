@@ -9,6 +9,7 @@ compatibility_date = "2026-08-01"
 [vars]
 ENVIRONMENT = "development"
 APP_URL = "http://localhost:5173"
+PUBLIC_URL = "http://localhost:8787"
 SYSTEM_MONTHLY_AI_BUDGET_USD = "20"
 DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD = "5"
 
@@ -43,6 +44,8 @@ name = "webaura-backend-staging"
 ENVIRONMENT = "staging"
 # Only needed if the UI is hosted on another origin. Blank means same origin.
 APP_URL = ""
+# The https address of this Worker. Unsubscribe links need it; blank keeps email off.
+PUBLIC_URL = ""
 SYSTEM_MONTHLY_AI_BUDGET_USD = "5"
 DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD = "2"
 
@@ -76,6 +79,8 @@ name = "webaura-backend"
 ENVIRONMENT = "production"
 # Only needed if the UI is hosted on another origin. Blank means same origin.
 APP_URL = ""
+# The https address of this Worker. Unsubscribe links need it; blank keeps email off.
+PUBLIC_URL = ""
 SYSTEM_MONTHLY_AI_BUDGET_USD = "20"
 DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD = "5"
 

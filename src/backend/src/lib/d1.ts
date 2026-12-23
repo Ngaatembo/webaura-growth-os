@@ -29,7 +29,7 @@ export const TENANT_TABLES = {
     json: ['metadata'],
   },
   contacts: {
-    columns: ['prospect_id', 'first_name', 'last_name', 'email', 'phone', 'position', 'notes', 'whatsapp_opt_in_at', 'whatsapp_opt_in_source', 'do_not_contact_at'],
+    columns: ['prospect_id', 'first_name', 'last_name', 'email', 'phone', 'position', 'notes', 'whatsapp_opt_in_at', 'whatsapp_opt_in_source', 'email_opt_in_at', 'email_opt_in_source', 'do_not_contact_at'],
   },
   conversations: { columns: ['prospect_id', 'contact_id', 'channel', 'subject', 'status'] },
   messages: {

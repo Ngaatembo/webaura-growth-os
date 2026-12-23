@@ -30,6 +30,13 @@ export interface Env {
   // The single tenant allowed to use the WHATSAPP_* credentials above.
   WHATSAPP_TENANT_ID?: string;
   WHATSAPP_API_VERSION?: string;
+
+  RESEND_API_KEY?: string;
+  RESEND_WEBHOOK_SECRET?: string;
+  // The single tenant allowed to use the RESEND_* credentials above.
+  EMAIL_TENANT_ID?: string;
+  // Where this Worker is reachable from outside; unsubscribe links point here.
+  PUBLIC_URL?: string;
 }
 
 export interface SessionUser {

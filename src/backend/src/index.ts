@@ -12,6 +12,7 @@ import { integrationRoutes } from './routes/integrations';
 import { operationRoutes, outreachRoutes } from './routes/operations';
 import { prospectRoutes } from './routes/prospects';
 import { tenantRoutes } from './routes/tenant';
+import { unsubscribeRoutes } from './routes/unsubscribe';
 import { webhookRoutes } from './routes/webhooks';
 
 export const app = new Hono<AppEnv>();
@@ -43,6 +44,7 @@ app.route('/api/v1/prospects', prospectRoutes);
 app.route('/api/v1/content', contentRoutes);
 app.route('/api/v1/dashboard', dashboardRoutes);
 app.route('/api/v1/webhooks', webhookRoutes);
+app.route('/api/v1/unsubscribe', unsubscribeRoutes);
 
 app.notFound((c) => c.json({ error: 'Not found' }, 404));
 

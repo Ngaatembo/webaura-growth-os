@@ -111,7 +111,7 @@ describe('one tenant cannot reach another through the API', () => {
 
   // Adding a route forces a decision about how it is isolated.
   test('every registered route is covered here or listed as not tenant-scoped', () => {
-    const exempt = [/^\/api\/v1\/auth\//, /^\/api\/v1\/webhooks\//, /^\/health$/, /\/oauth\/\*$/, /^\/api\/v1\/agents(\/models|\/run|\/:id)?$/, /\/ai-budget$/];
+    const exempt = [/^\/api\/v1\/auth\//, /^\/api\/v1\/webhooks\//, /^\/api\/v1\/unsubscribe\//, /^\/health$/, /\/oauth\/\*$/, /^\/api\/v1\/agents(\/models|\/run|\/:id)?$/, /\/ai-budget$/];
     const create = ['/api/v1/tenants', '/api/v1/tenants/members', '/api/v1/tenants/business-profile', '/api/v1/prospects', '/api/v1/content/campaigns', '/api/v1/integrations'];
     const covered = [...targets().map(([method, path]) => `${method} ${path}`),
       ...['', '/contacts', '/conversations', '/pipeline/summary'].map((path) => `GET /prospects${path}`),

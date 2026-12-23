@@ -85,31 +85,45 @@ prospectRoutes.patch('/contacts/:id', requireCapability('crm.write'), async (c) 
   const contact = await store.get('contacts', c.req.param('id'));
   if (!contact) throw new AppError(404, 'Contact not found');
   const input = await parseBody(c, z.object({ first_name: required(100).optional(), last_name: required(100).optional(), ...contactFields }));
-  // Consent was given for a number, not a person. A new number needs its own.
+  // Consent was given for a number or address, not a person. A new one needs its own.
   const newPhone = input.phone !== undefined && input.phone !== contact.phone;
-  // The opt-out belongs to the number, so moving the number away would erase it.
-  if (newPhone && contact.do_not_contact_at && !can('approve')) throw new AppError(403, 'This contact opted out. Someone who can approve must change the number.');
-  await linked(store.update('contacts', contact.id, { ...input, ...(newPhone ? { whatsapp_opt_in_at: null, whatsapp_opt_in_source: null } : {}) }));
+  const newEmail = input.email !== undefined && input.email !== contact.email;
+  // The opt-out belongs to them too, so moving them away would erase it.
+  if ((newPhone || newEmail) && contact.do_not_contact_at && !can('approve')) throw new AppError(403, 'This contact opted out. Someone who can approve must change the number or email.');
+  await linked(
+    store.update('contacts', contact.id, {
+      ...input,
+      ...(newPhone ? { whatsapp_opt_in_at: null, whatsapp_opt_in_source: null } : {}),
+      ...(newEmail ? { email_opt_in_at: null, email_opt_in_source: null } : {}),
+    }),
+  );
   return c.json({ contact: await store.get('contacts', contact.id) });
 });
 
 // Consent changes are separate from ordinary edits so each one is recorded.
 prospectRoutes.post('/contacts/:id/consent', requireCapability('crm.write'), async (c) => {
   const { store, id: tenantId, can } = c.get('tenant');
-  const input = await parseBody(c, z.object({ whatsapp_opt_in: z.boolean().optional(), source: text(500), do_not_contact: z.boolean().optional() }));
+  const input = await parseBody(c, z.object({ whatsapp_opt_in: z.boolean().optional(), email_opt_in: z.boolean().optional(), source: text(500), do_not_contact: z.boolean().optional() }));
   const contact = await store.get('contacts', c.req.param('id'));
   if (!contact) throw new AppError(404, 'Contact not found');
   if (input.whatsapp_opt_in && !contact.phone) throw new AppError(400, 'Add a phone number first', 'VALIDATION');
-  if (input.whatsapp_opt_in && !input.source) throw new AppError(400, 'source: say how and when the contact agreed', 'VALIDATION');
+  if (input.email_opt_in && !contact.email) throw new AppError(400, 'Add an email address first', 'VALIDATION');
+  if ((input.whatsapp_opt_in || input.email_opt_in) && !input.source) throw new AppError(400, 'source: say how and when the contact agreed', 'VALIDATION');
   if (input.do_not_contact === false && !can('approve')) throw new AppError(403, 'Insufficient permissions');
   const change: Row = {};
   if (input.whatsapp_opt_in !== undefined) {
     change.whatsapp_opt_in_at = input.whatsapp_opt_in ? now() : null;
     change.whatsapp_opt_in_source = input.whatsapp_opt_in ? input.source : null;
   }
+  if (input.email_opt_in !== undefined) {
+    change.email_opt_in_at = input.email_opt_in ? now() : null;
+    change.email_opt_in_source = input.email_opt_in ? input.source : null;
+  }
   if (input.do_not_contact !== undefined) change.do_not_contact_at = input.do_not_contact ? now() : null;
   if (!Object.keys(change).length) throw new AppError(400, 'Nothing to change', 'VALIDATION');
-  await store.update('contacts', contact.id, change);
+  // Consent must not land on a number or address that changed a moment ago.
+  const same = { ...(input.whatsapp_opt_in ? { phone: contact.phone } : {}), ...(input.email_opt_in ? { email: contact.email } : {}) };
+  if (!(await store.update('contacts', contact.id, change, same))) throw new AppError(409, 'The contact changed. Reload and try again.', 'CONFLICT');
   await audit(c.env.WEBAURA_DB, tenantId, { type: 'user', id: c.get('user').id }, 'contact.consent_changed', { type: 'contact', id: contact.id }, input);
   return c.json({ contact: await store.get('contacts', contact.id) });
 });

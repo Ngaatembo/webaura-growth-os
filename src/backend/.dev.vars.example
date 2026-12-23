@@ -17,3 +17,11 @@ WHATSAPP_APP_SECRET=
 WHATSAPP_VERIFY_TOKEN=
 # The one workspace (tenants.id) allowed to use the number above.
 WHATSAPP_TENANT_ID=
+
+# Email through Resend. Sending stays off until all of these are set, along with
+# PUBLIC_URL in wrangler.toml. The key only needs "sending access".
+RESEND_API_KEY=
+# From the webhook's page in Resend; starts with whsec_
+RESEND_WEBHOOK_SECRET=
+# The one workspace (tenants.id) allowed to use the account above.
+EMAIL_TENANT_ID=

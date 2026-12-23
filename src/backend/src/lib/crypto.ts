@@ -32,8 +32,8 @@ export async function constantTimeEqualText(a: string, b: string): Promise<boole
   return constantTimeEqual(await digest(a), await digest(b));
 }
 
-export async function hmacSha256(secret: string, body: string): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+export async function hmacSha256(secret: string | Uint8Array<ArrayBuffer>, body: string): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey('raw', typeof secret === 'string' ? encoder.encode(secret) : secret, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(body)));
 }
 

@@ -20,6 +20,9 @@ export const env: Env = {
   WHATSAPP_PHONE_NUMBER_ID: '1000',
   WHATSAPP_APP_SECRET: 'test-app-secret',
   WHATSAPP_VERIFY_TOKEN: 'test-verify',
+  RESEND_API_KEY: 'test-resend',
+  RESEND_WEBHOOK_SECRET: `whsec_${btoa('resend-signing-secret')}`,
+  PUBLIC_URL: 'https://app.test',
 };
 
 export const db = env.WEBAURA_DB;
@@ -80,11 +83,11 @@ export type Handler = (url: string, body: any, init: RequestInit) => Response | 
 
 // Every outside call goes through here; an unexpected host fails the test.
 export function stubFetch(handlers: Record<string, Handler>) {
-  const calls: { host: string; url: string; body: any }[] = [];
+  const calls: { host: string; url: string; body: any; headers: any }[] = [];
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const { host } = new URL(input);
     const body = init.body ? JSON.parse(init.body as string) : null;
-    calls.push({ host, url: input, body });
+    calls.push({ host, url: input, body, headers: init.headers });
     const handler = handlers[host];
     if (!handler) throw new Error(`Unexpected request to ${host}`);
     return handler(input, body, init);
@@ -95,6 +98,7 @@ export function stubFetch(handlers: Record<string, Handler>) {
 export const GROQ = 'api.groq.com';
 export const OPENROUTER = 'openrouter.ai';
 export const GRAPH = 'graph.facebook.com';
+export const RESEND = 'api.resend.com';
 
 export const chat = (content: unknown, usage: object = { prompt_tokens: 100, completion_tokens: 50 }, finish = 'stop') =>
   Response.json({ choices: [{ message: { content: typeof content === 'string' ? content : JSON.stringify(content) }, finish_reason: finish }], usage });

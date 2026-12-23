@@ -3,7 +3,7 @@ import { TenantStore, now } from './lib/d1';
 import type { Env, Job } from './lib/types';
 import { processRun } from './services/agent-runtime';
 import { getOperation, transition } from './services/operations';
-import { applyWhatsAppEvent, executeOperation, verifyOperation } from './services/outreach';
+import { applyEvent, executeOperation, unclear, verifyOperation } from './services/outreach';
 import { enqueue } from './services/runs';
 
 async function handle(env: Env, job: Job): Promise<void> {
@@ -60,8 +60,8 @@ export async function sweep(env: Env): Promise<void> {
       const rows = await find("SELECT id, tenant_id FROM operations WHERE status = 'APPROVED' AND claimed_at < ?", ago(10));
       for (const row of rows) {
         const store = new TenantStore(db, row.tenant_id);
-        const reason = 'Sending was interrupted. It may or may not have been sent; check WhatsApp before sending again.';
         const operation = await getOperation(store, row.id);
+        const reason = unclear('Sending was interrupted', operation.type);
         await transition(store, operation, 'NEEDS_REVIEW', SYSTEM, reason, { error: reason }, { claimed_at: operation.claimed_at });
       }
     },
@@ -70,7 +70,7 @@ export async function sweep(env: Env): Promise<void> {
       for (const row of rows) {
         const store = new TenantStore(db, row.tenant_id);
         const event = await store.get('webhook_events', row.id);
-        if (event) await applyWhatsAppEvent(env, store, event);
+        if (event) await applyEvent(env, store, event);
       }
     },
     // We never learned what these calls cost, so charge the most they could have.
