@@ -320,77 +320,7 @@ prospectRoutes.delete('/:id', async (c) => {
 
 
 
-// List conversations
-prospectRoutes.get('/conversations', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
 
-  const prospectId = c.req.query('prospect_id');
-  const supabase = getSupabaseClient(c.env);
-
-  let query = supabase
-    .from('conversations')
-    .select('*, prospects(name, company), contacts(first_name, last_name)')
-    .eq('tenant_id', tenantId)
-    .order('updated_at', { ascending: false });
-
-  if (prospectId) {
-    query = query.eq('prospect_id', prospectId);
-  }
-
-  const { data: conversations } = await query;
-
-  return c.json({ conversations });
-});
-
-// Create conversation
-prospectRoutes.post('/conversations', zValidator('json', createConversationSchema), async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const conversationData = c.req.valid('json');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: conversation, error } = await supabase
-    .from('conversations')
-    .insert({ ...conversationData, tenant_id: tenantId })
-    .select()
-    .single();
-
-  if (error) {
-    return c.json({ error: error.message }, 400);
-  }
-
-  return c.json({ conversation }, 201);
-});
-
-// Get conversation with messages
-prospectRoutes.get('/conversations/:id', async (c) => {
-  const tenantId = c.get('jwtPayload')?.tenant_id;
-  if (!tenantId) {
-    return c.json({ error: 'No tenant context' }, 400);
-  }
-
-  const id = c.req.param('id');
-  const supabase = getSupabaseClient(c.env);
-
-  const { data: conversation } = await supabase
-    .from('conversations')
-    .select('*, messages(*), prospects(name, company), contacts(first_name, last_name)')
-    .eq('id', id)
-    .eq('tenant_id', tenantId)
-    .single();
-
-  if (!conversation) {
-    return c.json({ error: 'Conversation not found' }, 404);
-  }
-
-  return c.json({ conversation });
-});
 
 
 
