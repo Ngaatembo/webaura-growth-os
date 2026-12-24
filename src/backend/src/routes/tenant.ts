@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { audit, type Actor } from '../lib/audit';
-import { requireCapability, requireTenant, requireUser } from '../lib/auth';
+import { requireCapability, requirePlatformAdmin, requireTenant } from '../lib/auth';
 import { dbErrorIncludes, now, type Row } from '../lib/d1';
 import { email, required, text, url } from '../lib/fields';
 import { AppError, pagination, parseBody } from '../lib/http';
@@ -14,17 +14,15 @@ export const tenantRoutes = new Hono<AppEnv>();
 const actor = (c: Context<AppEnv>): Actor => ({ type: 'user', id: c.get('user').id });
 const INVITABLE = ['admin', 'manager', 'employee', 'approver'] as const;
 
-// Creating another workspace needs a login but no current workspace.
-tenantRoutes.post('/', requireUser, async (c) => {
-  const user = c.get('user');
-  if (!user.isPlatformAdmin) throw new AppError(403, 'Insufficient permissions');
+// Platform administration needs no current workspace.
+tenantRoutes.post('/', requirePlatformAdmin, async (c) => {
   const input = await parseBody(
     c,
     z.object({ name: required(255), slug: z.string().min(2).max(60).regex(/^[a-z0-9][a-z0-9-]*$/), business_type: text(100), industry: text(255), website: url }),
   );
   const tenantId = crypto.randomUUID();
   try {
-    await c.env.WEBAURA_DB.batch(createTenantStatements(c.env.WEBAURA_DB, tenantId, input, user.id));
+    await c.env.WEBAURA_DB.batch(createTenantStatements(c.env.WEBAURA_DB, tenantId, input, c.get('user').id));
   } catch (error) {
     if (dbErrorIncludes(error, 'UNIQUE')) throw new AppError(409, 'That workspace address is taken');
     throw error;
@@ -33,9 +31,7 @@ tenantRoutes.post('/', requireUser, async (c) => {
 });
 
 // What this workspace may spend on AI is the platform's decision, not the tenant's.
-tenantRoutes.put('/:tenantId/ai-budget', requireUser, async (c) => {
-  const user = c.get('user');
-  if (!user.isPlatformAdmin) throw new AppError(403, 'Insufficient permissions');
+tenantRoutes.put('/:tenantId/ai-budget', requirePlatformAdmin, async (c) => {
   const tenantId = c.req.param('tenantId');
   const { monthly_usd: usd } = await parseBody(c, z.object({ monthly_usd: z.number().min(0).max(100_000).nullable() }));
   const db = c.env.WEBAURA_DB;

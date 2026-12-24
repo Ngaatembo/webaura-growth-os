@@ -1,3 +1,4 @@
+import { decode, sign } from 'hono/jwt';
 import { describe, expect, test } from 'vitest';
 import { app } from '../src/index';
 import { addMember, call, db, env, newOwner } from './helpers';
@@ -142,6 +143,100 @@ describe('roles', () => {
     expect((await call('POST', '/tenants', owner.token, { name: 'N', slug: 'new-one' })).status).toBe(201);
     expect((await call('PUT', `/tenants/${owner.tenantId}/ai-budget`, owner.token, { monthlyUsd: 7 })).status).toBe(200);
     expect((await call('GET', '/tenants/ai-usage', owner.token)).body.limit_usd).toBe(7);
+  });
+});
+
+describe('platform admin', () => {
+  const setAdmin = (userId: string, value: 0 | 1) => db.prepare('UPDATE users SET is_platform_admin = ? WHERE id = ?').bind(value, userId).run();
+  const adminCalls = async (token: string, tenantId: string) => [
+    (await call('POST', '/tenants', token, { name: 'N', slug: `n-${crypto.randomUUID().slice(0, 8)}` })).status,
+    (await call('PUT', `/tenants/${tenantId}/ai-budget`, token, { monthlyUsd: 3 })).status,
+  ];
+
+  test('cannot be claimed at registration, in a profile, as a tenant role, or in a signed token', async () => {
+    const claims = { isPlatformAdmin: true, is_platform_admin: 1, role: 'platform_admin' };
+    const { status, body } = await call('POST', '/auth/register', null, { email: `claim-${crypto.randomUUID()}@example.com`, password: 'correct horse', firstName: 'A', lastName: 'B', tenantName: 'T', ...claims });
+    expect(status).toBe(201);
+    expect(body.user).toMatchObject({ isPlatformAdmin: false, role: 'owner' });
+    await call('PATCH', '/auth/profile', body.token, { firstName: 'A', lastName: 'B', ...claims });
+    expect(await db.prepare('SELECT is_platform_admin FROM users WHERE id = ?').bind(body.user.id).first('is_platform_admin')).toBe(0);
+
+    const owner = await newOwner();
+    expect((await call('POST', '/tenants/members', owner.token, { email: body.user.email, role: 'platform_admin' })).status).toBe(400);
+
+    const payload = decode(body.token).payload;
+    const forged = await sign({ ...payload, ...claims }, env.JWT_SECRET!, 'HS256');
+    expect((await call('GET', '/auth/me', forged)).body.user).toMatchObject({ isPlatformAdmin: false, role: 'owner' });
+    expect(await adminCalls(forged, body.user.tenantId)).toEqual([403, 403]);
+  });
+
+  test('no tenant role is enough, and no login is refused', async () => {
+    const owner = await newOwner();
+    for (const role of ['admin', 'manager', 'employee', 'approver']) {
+      expect(await adminCalls((await addMember(owner, role)).token, owner.tenantId), role).toEqual([403, 403]);
+    }
+    expect(await adminCalls(owner.token, owner.tenantId)).toEqual([403, 403]);
+    expect(await adminCalls('', owner.tenantId)).toEqual([401, 401]);
+  });
+
+  test('is read from the database by every auth route, and revoking it works on the same token', async () => {
+    const owner = await newOwner();
+    const other = await newOwner('Other');
+    const invited = await call('POST', '/tenants/members', other.token, { email: owner.email, role: 'employee' });
+    await call('POST', `/auth/invitations/${invited.body.member.id}/accept`, owner.token);
+    const views = async () => [
+      await call('GET', '/auth/me', owner.token),
+      await call('POST', '/auth/refresh', owner.token),
+      await call('POST', '/auth/login', null, { email: owner.email, password: 'correct horse' }),
+      await call('POST', '/auth/switch-tenant', owner.token, { tenantId: other.tenantId }),
+    ].map(({ body }) => body.user.isPlatformAdmin);
+
+    await setAdmin(owner.userId, 1);
+    expect(await views()).toEqual([true, true, true, true]);
+    expect((await call('POST', '/auth/switch-tenant', owner.token, { tenantId: other.tenantId })).body.user.role).toBe('employee');
+    expect(await adminCalls(owner.token, owner.tenantId)).toEqual([201, 200]);
+    await setAdmin(owner.userId, 0);
+    expect(await views()).toEqual([false, false, false, false]);
+    expect(await adminCalls(owner.token, owner.tenantId)).toEqual([403, 403]);
+  });
+
+  test('does not open a tenant the admin has not joined', async () => {
+    const admin = await newOwner();
+    const other = await newOwner('Other');
+    await setAdmin(admin.userId, 1);
+    expect((await call('POST', '/auth/switch-tenant', admin.token, { tenantId: other.tenantId })).status).toBe(403);
+    const forged = await sign({ ...decode(admin.token).payload, tenant_id: other.tenantId }, env.JWT_SECRET!, 'HS256');
+    for (const path of ['/prospects', '/tenants', '/tenants/members', '/tenants/audit']) expect((await call('GET', path, forged)).status, path).toBe(403);
+  });
+});
+
+describe('selected tenant', () => {
+  test('survives a refresh while the membership is active, and is dropped after', async () => {
+    const owner = await newOwner();
+    const guest = await newOwner('Guest Co');
+    const invited = await call('POST', '/tenants/members', owner.token, { email: guest.email, role: 'manager' });
+    await call('POST', `/auth/invitations/${invited.body.member.id}/accept`, guest.token);
+    const { token } = (await call('POST', '/auth/switch-tenant', guest.token, { tenantId: owner.tenantId })).body;
+    const kept = (await call('POST', '/auth/refresh', token)).body;
+    expect(kept.user).toMatchObject({ tenantId: owner.tenantId, role: 'manager' });
+
+    await call('PATCH', `/tenants/members/${invited.body.member.id}`, owner.token, { status: 'inactive' });
+    expect((await call('GET', '/prospects', kept.token)).status).toBe(403);
+    const reset = (await call('POST', '/auth/refresh', kept.token)).body;
+    expect(reset.user).toMatchObject({ tenantId: null, role: null });
+    expect((await call('GET', '/prospects', reset.token)).status).toBe(400);
+    expect((await call('POST', '/auth/switch-tenant', reset.token, { tenantId: owner.tenantId })).status).toBe(403);
+    expect((await call('POST', '/auth/switch-tenant', reset.token, { tenantId: guest.tenantId })).body.user.role).toBe('owner');
+  });
+
+  test('an expired or wrongly signed token is refused', async () => {
+    const owner = await newOwner();
+    const payload = decode(owner.token).payload;
+    const past = Math.floor(Date.now() / 1000) - 10;
+    for (const token of [await sign({ ...payload, exp: past }, env.JWT_SECRET!, 'HS256'), await sign(payload, 'another-secret-another-secret-1234567', 'HS256')]) {
+      expect((await call('GET', '/auth/me', token)).status).toBe(401);
+      expect((await call('POST', '/auth/refresh', token)).status).toBe(401);
+    }
   });
 });
 

@@ -15,17 +15,11 @@ Everyone has to log in again after the switch: old tokens carry no session.
 
 | Resource | Staging | Production |
 |---|---|---|
-| D1 | `webaura-growth-staging`, to be created | `webaura-growth`, exists |
+| D1 | `webaura-growth-staging`, exists | `webaura-growth`, exists |
 | Queue | `webaura-jobs-staging`, to be created | `webaura-jobs`, to be created |
 | Worker | `webaura-backend-staging`, to be created | `webaura-backend`, exists |
 
-Run these in `src/backend`. For production, replace `staging`; the database already exists there.
-
-```bash
-npx wrangler d1 create webaura-growth-staging
-```
-
-Put the printed id in `wrangler.toml` as `database_id` under `[[env.staging.d1_databases]]`.
+Run these in `src/backend`. For production, replace `staging`.
 
 ```bash
 npx wrangler queues create webaura-jobs-staging
@@ -85,10 +79,10 @@ npx wrangler deploy --env staging
 
 ## Platform admin
 
-Only SQL can grant it:
+Only SQL can grant it. It allows creating workspaces and setting AI budgets, not reading tenant data. Setting it back to 0 takes effect at once.
 
 ```bash
-npx wrangler d1 execute webaura-growth --remote --command "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
+npx wrangler d1 execute WEBAURA_DB --remote --env staging --command "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
 ```
 
 ## Undo

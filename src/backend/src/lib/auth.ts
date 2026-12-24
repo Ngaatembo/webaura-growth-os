@@ -85,6 +85,14 @@ export const requireUser: MiddlewareHandler<AppEnv> = createMiddleware<AppEnv>(a
   await next();
 });
 
+// Separate from tenant roles, and it opens no tenant: tenant data still needs a membership.
+export const requirePlatformAdmin: MiddlewareHandler<AppEnv> = createMiddleware<AppEnv>(async (c, next) => {
+  const { user } = await authenticate(c);
+  if (!user.isPlatformAdmin) throw new AppError(403, 'Insufficient permissions');
+  c.set('user', user);
+  await next();
+});
+
 export const requireTenant: MiddlewareHandler<AppEnv> = createMiddleware<AppEnv>(async (c, next) => {
   const { user, tenantId } = await authenticate(c);
   c.set('user', user);

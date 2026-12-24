@@ -60,6 +60,7 @@ run_worker_first = ["/api/*", "/health"]
 [[env.staging.d1_databases]]
 binding = "WEBAURA_DB"
 database_name = "webaura-growth-staging"
+database_id = "5562e705-474d-434b-8f64-bc0423ecf56c"
 migrations_dir = "migrations"
 
 [[env.staging.queues.producers]]

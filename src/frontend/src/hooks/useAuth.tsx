@@ -7,6 +7,8 @@ interface User {
   email: string;
   firstName: string;
   lastName: string;
+  /** Only decides what to show. The backend checks it on every request. */
+  isPlatformAdmin: boolean;
   tenantId: string | null;
   role: string | null;
   memberships: Array<{
