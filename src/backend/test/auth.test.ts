@@ -210,6 +210,39 @@ describe('platform admin', () => {
   });
 });
 
+// The first admin is granted by hand, with the statement in docs/deployment.md.
+describe('the first platform admin', () => {
+  const grant = (userId: string, address: string) =>
+    db.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ? AND lower(email) = ? AND is_platform_admin = 0').bind(userId, address).run();
+
+  test('is one exact account, and can work without any membership', async () => {
+    const register = async () => (await call('POST', '/auth/register', null, { email: `first-${crypto.randomUUID()}@example.com`, password: 'correct horse', firstName: 'F', lastName: 'A' })).body;
+    const first = await register();
+    const second = await register();
+    expect(first.user).toMatchObject({ isPlatformAdmin: false, tenantId: null, role: null, memberships: [] });
+
+    expect((await grant(first.user.id, second.user.email)).meta.changes).toBe(0);
+    expect((await grant(first.user.id, first.user.email)).meta.changes).toBe(1);
+    expect((await grant(first.user.id, first.user.email)).meta.changes).toBe(0);
+    expect((await call('GET', '/auth/me', second.token)).body.user.isPlatformAdmin).toBe(false);
+    expect((await call('POST', '/tenants', second.token, { name: 'N', slug: 'second-one' })).status).toBe(403);
+
+    // Admin, but still in no tenant: no role appears and tenant data stays closed.
+    const { body } = await call('POST', '/auth/login', null, { email: first.user.email, password: 'correct horse' });
+    expect(body.user).toMatchObject({ isPlatformAdmin: true, tenantId: null, role: null, memberships: [] });
+    const other = await newOwner('Other');
+    for (const path of ['/prospects', '/tenants/members', '/integrations', '/operations', '/agents/runs']) expect((await call('GET', path, body.token)).status, path).toBe(400);
+    expect((await call('POST', '/auth/switch-tenant', body.token, { tenantId: other.tenantId })).status).toBe(403);
+    expect((await call('POST', '/tenants/members', body.token, { email: first.user.email, role: 'admin' })).status).toBe(400);
+
+    // Creating a workspace is what gives the admin a role, and only in that one.
+    const created = await call('POST', '/tenants', body.token, { name: 'First', slug: `first-${crypto.randomUUID().slice(0, 8)}` });
+    expect(created.status).toBe(201);
+    const switched = await call('POST', '/auth/switch-tenant', body.token, { tenantId: created.body.tenant.id });
+    expect(switched.body.user).toMatchObject({ isPlatformAdmin: true, role: 'owner', tenantId: created.body.tenant.id });
+  });
+});
+
 describe('selected tenant', () => {
   test('survives a refresh while the membership is active, and is dropped after', async () => {
     const owner = await newOwner();

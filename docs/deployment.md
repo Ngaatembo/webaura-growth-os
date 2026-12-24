@@ -81,9 +81,13 @@ npx wrangler deploy --env staging
 
 Only SQL can grant it. It allows creating workspaces and setting AI budgets, not reading tenant data. Setting it back to 0 takes effect at once.
 
+Name the exact account by id and email, so a typing mistake grants nobody. Never commit real values: this repository is public.
+
 ```bash
-npx wrangler d1 execute WEBAURA_DB --remote --env staging --command "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
+npx wrangler d1 execute WEBAURA_DB --remote --env staging --command "UPDATE users SET is_platform_admin = 1 WHERE id = '<user id>' AND lower(email) = '<email>' AND is_platform_admin = 0 RETURNING id, is_platform_admin"
 ```
+
+One returned row means it worked.
 
 ## Undo
 
