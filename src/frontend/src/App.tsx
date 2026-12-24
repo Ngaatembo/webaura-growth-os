@@ -11,6 +11,7 @@ import { ContentPage } from './pages/ContentPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { OutreachPage } from './pages/OutreachPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { WorkspacesPage } from './pages/WorkspacesPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -68,6 +69,7 @@ export function App() {
         <Route path="outreach" element={<OutreachPage />} />
         <Route path="content" element={<ContentPage />} />
         <Route path="agents" element={<AgentsPage />} />
+        <Route path="workspaces" element={<WorkspacesPage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
     </Routes>

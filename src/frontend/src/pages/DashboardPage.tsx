@@ -6,7 +6,6 @@ import {
   FileText,
   Link2,
   Bot,
-  Building2,
   Send,
 } from 'lucide-react';
 
@@ -83,18 +82,6 @@ export function DashboardPage() {
     enabled: !!user?.tenantId,
   });
 
-  if (!user?.tenantId) {
-    return (
-      <div className="empty-state animate-fade-in">
-        <div className="empty-state-icon">
-          <Building2 className="w-12 h-12" />
-        </div>
-        <h3 className="empty-state-title">No workspace selected</h3>
-        <p className="empty-state-description">Select or create a workspace to view your dashboard</p>
-      </div>
-    );
-  }
-
   if (isLoading) {
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -115,7 +102,7 @@ export function DashboardPage() {
       {/* Header */}
       <div className="page-header">
         <h1 className="page-title">Dashboard</h1>
-        <p className="page-subtitle">Welcome back, {user.firstName}! Here's what's happening with your workspace.</p>
+        <p className="page-subtitle">Welcome back, {user?.firstName}! Here's what's happening with your workspace.</p>
       </div>
 
       {/* Stats Grid */}

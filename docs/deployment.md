@@ -87,7 +87,7 @@ Name the exact account by id and email, so a typing mistake grants nobody. Never
 npx wrangler d1 execute WEBAURA_DB --remote --env staging --command "UPDATE users SET is_platform_admin = 1 WHERE id = '<user id>' AND lower(email) = '<email>' AND is_platform_admin = 0 RETURNING id, is_platform_admin"
 ```
 
-One returned row means it worked.
+One returned row means it worked. Reload the app, then create a workspace under *Workspaces*.
 
 ## Undo
 

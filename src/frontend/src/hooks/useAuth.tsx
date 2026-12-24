@@ -17,6 +17,7 @@ interface User {
     tenantName: string;
     tenantSlug: string;
   }>;
+  invitations: Array<{ id: string; role: string; tenantName: string }>;
 }
 
 interface AuthContextType {
@@ -26,6 +27,7 @@ interface AuthContextType {
   register: (data: RegisterData) => Promise<void>;
   logout: () => Promise<void>;
   switchTenant: (tenantId: string) => Promise<void>;
+  acceptInvitation: (id: string) => Promise<void>;
   refreshUser: () => Promise<void>;
 }
 
@@ -131,29 +133,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     navigate('/login');
   };
 
-  const switchTenant = async (tenantId: string) => {
+  // Both answer with a new token for the workspace that is now open.
+  const changeTenant = async (path: string, body: unknown) => {
     const token = localStorage.getItem('auth_token');
     if (!token) return;
 
-    const response = await fetch(`${API_URL}/auth/switch-tenant`, {
+    const response = await fetch(`${API_URL}${path}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ tenantId }),
+      body: JSON.stringify(body),
     });
 
     const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(data.error || 'Failed to switch tenant');
+      throw new Error(data.error || 'Failed to open the workspace');
     }
 
     queryClient.clear();
     localStorage.setItem('auth_token', data.token);
     setUser(data.user);
   };
+
+  const switchTenant = (tenantId: string) => changeTenant('/auth/switch-tenant', { tenantId });
+  const acceptInvitation = (id: string) => changeTenant(`/auth/invitations/${id}/accept`, {});
 
   const refreshUser = async () => {
     const token = localStorage.getItem('auth_token');
@@ -163,7 +169,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, switchTenant, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, switchTenant, acceptInvitation, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

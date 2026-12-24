@@ -1,6 +1,7 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useState } from 'react';
+import { WorkspacesPage } from '../pages/WorkspacesPage';
 import {
   LayoutDashboard,
   Link2,
@@ -14,6 +15,7 @@ import {
   Menu,
   X,
   Building2,
+  Layers,
   MessageCircle,
 } from 'lucide-react';
 
@@ -28,9 +30,15 @@ const navigation = [
   { name: 'Settings', href: '/settings', icon: Settings },
 ];
 
+// The pages that work without an open workspace.
+const PERSONAL = ['/settings', '/workspaces'];
+
 export function Layout() {
   const { user, logout, switchTenant } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const personal = PERSONAL.includes(pathname.replace(/\/+$/, ''));
+  const links = user?.isPlatformAdmin || user?.invitations.length ? [...navigation.slice(0, -1), { name: 'Workspaces', href: '/workspaces', icon: Layers }, ...navigation.slice(-1)] : navigation;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -77,7 +85,7 @@ export function Layout() {
 
           {/* Navigation */}
           <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto">
-            {navigation.map((item) => (
+            {links.map((item) => (
               <NavLink
                 key={item.name}
                 to={item.href}
@@ -219,7 +227,7 @@ export function Layout() {
 
         {/* Page content */}
         <div className="p-6">
-          <Outlet />
+          {user?.tenantId || personal ? <Outlet /> : <WorkspacesPage />}
         </div>
       </main>
     </div>
