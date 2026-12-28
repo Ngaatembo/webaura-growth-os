@@ -7,6 +7,7 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY: string;
   JWT_SECRET: string;
   APP_URL?: string;
+  ALLOWED_ORIGINS?: string;
   WEBAURA_DB?: D1Database;
 
   // Model provider keys
