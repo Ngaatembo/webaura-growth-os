@@ -6,7 +6,7 @@ compatibility_date = "2024-01-01"
 vars = { ENVIRONMENT = "production" }
 
 [env.staging]
-vars = { ENVIRONMENT = "staging" }
+vars = { ENVIRONMENT = "staging", APP_URL = "https://growth.webaura.co.zw", ALLOWED_ORIGINS = "https://growth.webaura.co.zw,https://webaura-growth-frontend-staging.ngaatendwew.workers.dev,http://localhost:5173,http://localhost:5174" }
 
 [[kv_namespaces]]
 binding = "WEBAURA_KV"
