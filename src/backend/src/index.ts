@@ -12,9 +12,23 @@ import { contentRoutes } from './routes/content';
 
 const app = new Hono<AppEnv>();
 
-// CORS middleware
+// CORS: use an explicit allowlist. Environment-specific ALLOWED_ORIGINS
+// overrides the safe defaults; unapproved origins receive no allow-origin header.
+const DEFAULT_ORIGINS = [
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'https://app.webaura.co.zw',
+];
+
 app.use('*', cors({
-  origin: ['http://localhost:5173', 'https://app.webaura.co.zw'],
+  origin: (origin, c) => {
+    const configured = (c.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((value: string) => value.trim())
+      .filter(Boolean);
+    const allowed = configured.length ? configured : DEFAULT_ORIGINS;
+    return origin && allowed.includes(origin) ? origin : undefined;
+  },
   allowHeaders: ['Content-Type', 'Authorization'],
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   credentials: true,
