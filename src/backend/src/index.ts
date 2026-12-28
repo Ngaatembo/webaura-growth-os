@@ -13,12 +13,22 @@ import { contentRoutes } from './routes/content';
 const app = new Hono<AppEnv>();
 
 // CORS middleware. Origins come from ALLOWED_ORIGINS (comma separated) with safe defaults.
-const DEFAULT_ORIGINS = ['http://localhost:5173', 'http://localhost:5174', 'https://app.webaura.co.zw'];
+const DEFAULT_ORIGINS = [
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'https://app.webaura.co.zw',
+  'https://growth.webaura.co.zw',
+  'https://webaura-growth-frontend-staging.ngaatendwew.workers.dev',
+];
 app.use('*', cors({
   origin: (origin, c) => {
-    const configured = (c.env.ALLOWED_ORIGINS || '').split(',').map((value: string) => value.trim()).filter(Boolean);
+    const configured = (c.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((value: string) => value.trim())
+      .filter(Boolean);
     const allowed = configured.length ? configured : DEFAULT_ORIGINS;
-    return origin && allowed.includes(origin) ? origin : allowed[0];
+    if (!origin) return null;
+    return allowed.includes(origin) ? origin : null;
   },
   allowHeaders: ['Content-Type', 'Authorization'],
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
