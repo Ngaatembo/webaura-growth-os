@@ -2,7 +2,6 @@
 
 ## Base URL
 - **Staging**: `https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1`
-- **Staging**: `https://api-staging.webaura.co.zw/api/v1`
 - **Local**: `http://localhost:8787/api/v1`
 
 ## Authentication
@@ -481,38 +480,9 @@ X-RateLimit-Reset: 1703980800
 
 ## Webhooks
 
-### Integration Webhooks
+The current backend source does not expose a webhook receiver route. Do not configure a WhatsApp callback against this API until a public route is implemented and deployed.
 
-Configure webhook URLs in integration settings. Events:
-
-**Facebook/Instagram:**
-- `page_feed` - New post
-- `page_messages` - New message
-- `leadgen` - New lead
-- `instagram_comments` - New comment
-
-**Meta Ads:**
-- `leadgen` - Lead from ads
-
-**Shopify:**
-- `orders/create`, `orders/updated`
-- `customers/create`
-- `products/create`
-
-**WhatsApp:**
-- `message_received`
-- `message_sent`
-- `template_status`
-
-### Webhook Payload
-```json
-{
-  "event": "page_feed",
-  "timestamp": "2024-12-22T10:30:00Z",
-  "data": { ... },
-  "tenant_id": "uuid"
-}
-```
+For WhatsApp, the required staging callback URL is `https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1/webhooks/whatsapp`. The source still needs Meta GET challenge verification, POST signature validation, tenant/account mapping, and idempotent event processing before that callback can be considered operational. See [Meta and WhatsApp staging status](meta-whatsapp-integration.md).
 
 ---
 
