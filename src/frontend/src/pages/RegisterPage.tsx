@@ -206,7 +206,7 @@ export function RegisterPage() {
                 <div>
                   <label htmlFor="tenantSlug" className="label">Workspace URL</label>
                   <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">app.webaura.co.zw/</span>
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">growth.webaura.co.zw/</span>
                     <input
                       id="tenantSlug"
                       name="tenantSlug"
