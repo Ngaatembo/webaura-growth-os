@@ -226,75 +226,24 @@ wrangler secret put GOOGLE_CLIENT_ID --env production
 wrangler secret put GOOGLE_CLIENT_SECRET --env production
 ```
 
-### 4. Configure Custom Domains
+### 4. Configure the Staging Hostnames
 
-**Frontend (Pages):**
-- `growth.webaura.co.zw` → Pages project
+**Frontend origin:** `https://growth.webaura.co.zw`
 
-**Backend (Workers):**
-- `webaura-backend-staging.ngaatendwew.workers.dev` → Workers route
-- In Cloudflare Dashboard > Workers > Triggers > Custom Domains
+**Backend:** `https://webaura-backend-staging.ngaatendwew.workers.dev`
+
+The frontend hostname and backend Worker hostname are separate. The backend staging URL is a `workers.dev` address, not a custom domain to add in Cloudflare DNS.
 
 ### 5. DNS Configuration
 
-In Cloudflare DNS:
-```
-Type    Name    Target                          Proxy
-CNAME   app     webaura-frontend.pages.dev      Proxied
-CNAME   api     webaura-backend.workers.dev     Proxied
-```
-
-## CI/CD Pipeline
-
-The GitHub Actions workflow (`.github/workflows/ci-cd.yml`) handles:
-1. Lint & Type Check
-2. Unit & Integration Tests
-3. Build Artifacts
-4. Deploy to Cloudflare (staging on PR, production on main)
-5. Database Migrations
-6. Health Checks
-
-### Required GitHub Secrets
-
-Go to Repository > Settings > Secrets > Actions and add:
-
-```
-# Cloudflare
-CLOUDFLARE_API_TOKEN
-CLOUDFLARE_ACCOUNT_ID
-
-# Supabase
-SUPABASE_ACCESS_TOKEN
-SUPABASE_PROJECT_REF
-
-# Application
-VITE_API_URL
-VITE_SUPABASE_URL
-VITE_SUPABASE_ANON_KEY
-
-# Backend Secrets
-SUPABASE_URL
-SUPABASE_ANON_KEY
-SUPABASE_SERVICE_ROLE_KEY
-JWT_SECRET
-OPENAI_API_KEY
-ANTHROPIC_API_KEY
-GOOGLE_AI_API_KEY
-OPENROUTER_API_KEY
-APP_URL
-
-# OAuth (as needed)
-FACEBOOK_CLIENT_ID
-FACEBOOK_CLIENT_SECRET
-...
-```
+The staging frontend hostname is managed by its Cloudflare frontend project. Keep the backend on its verified `workers.dev` hostname; do not create an `api.webaura.co.zw` hostname unless a backend custom domain is configured separately.
 
 ## Post-Deployment Verification
 
 ### 1. Health Checks
 ```bash
 # Frontend
-curl https://webaura-backend-staging.ngaatendwew.workers.dev/health
+curl https://growth.webaura.co.zw/
 
 # Backend
 curl https://webaura-backend-staging.ngaatendwew.workers.dev/health
