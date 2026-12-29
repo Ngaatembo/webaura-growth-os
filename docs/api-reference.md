@@ -480,7 +480,7 @@ X-RateLimit-Reset: 1703980800
 
 ## Webhooks
 
-The current backend source does not expose a webhook receiver route. Do not configure a WhatsApp callback against this API until a public route is implemented and deployed.
+The current backend source does not expose a webhook receiver route. Do not configure a WhatsApp callback against this API until a public route is implemented and deployed. The source also does not yet provide a public data-deletion request page; see the staging status note before changing that Meta URL.
 
 For WhatsApp, the required staging callback URL is `https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1/webhooks/whatsapp`. The source still needs Meta GET challenge verification, POST signature validation, tenant/account mapping, and idempotent event processing before that callback can be considered operational. See [Meta and WhatsApp staging status](meta-whatsapp-integration.md).
 
