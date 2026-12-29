@@ -57,19 +57,19 @@ OPENROUTER_API_KEY=sk-or-...
 # OAuth Providers (for integrations)
 FACEBOOK_CLIENT_ID=...
 FACEBOOK_CLIENT_SECRET=...
-FACEBOOK_REDIRECT_URI=https://app.webaura.co.zw/integrations/oauth/facebook/callback
+FACEBOOK_REDIRECT_URI=https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1/integrations/oauth/facebook/callback
 INSTAGRAM_CLIENT_ID=...
 LINKEDIN_CLIENT_ID=...
 TWITTER_CLIENT_ID=...
 TIKTOK_CLIENT_ID=...
 GOOGLE_CLIENT_ID=...
 GOOGLE_CLIENT_SECRET=...
-GOOGLE_REDIRECT_URI=https://app.webaura.co.zw/integrations/oauth/google/callback
+GOOGLE_REDIRECT_URI=https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1/integrations/oauth/google/callback
 SHOPIFY_CLIENT_ID=...
 WORDPRESS_CLIENT_ID=...
 
 # Application
-APP_URL=https://app.webaura.co.zw
+APP_URL=https://growth.webaura.co.zw
 ADMIN_EMAIL=admin@webaura.co.zw
 ```
 
@@ -142,8 +142,8 @@ supabase db push
 In Supabase Dashboard > Authentication > Providers:
 - Enable Email/Password
 - Configure OAuth providers (Google, GitHub, etc.)
-- Set Site URL: `https://app.webaura.co.zw`
-- Add Redirect URLs: `https://app.webaura.co.zw/**`
+- Set Site URL: `https://growth.webaura.co.zw`
+- Add Redirect URLs: `https://growth.webaura.co.zw/**`
 
 ### Row Level Security
 
@@ -168,10 +168,10 @@ All tables should show `rowsecurity = true`.
    - Build output directory: `dist`
    - Root directory: `src/frontend`
 5. Environment variables (add in Pages settings):
-   - `VITE_API_URL` = `https://api.webaura.co.zw/api/v1`
+   - `VITE_API_URL` = `https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1`
    - `VITE_SUPABASE_URL` = your Supabase URL
    - `VITE_SUPABASE_ANON_KEY` = your Supabase anon key
-6. Custom domain: `app.webaura.co.zw`
+6. Custom domain: `growth.webaura.co.zw`
 
 **Option B: Wrangler Deploy**
 ```bash
@@ -229,10 +229,10 @@ wrangler secret put GOOGLE_CLIENT_SECRET --env production
 ### 4. Configure Custom Domains
 
 **Frontend (Pages):**
-- `app.webaura.co.zw` → Pages project
+- `growth.webaura.co.zw` → Pages project
 
 **Backend (Workers):**
-- `api.webaura.co.zw` → Workers route
+- `webaura-backend-staging.ngaatendwew.workers.dev` → Workers route
 - In Cloudflare Dashboard > Workers > Triggers > Custom Domains
 
 ### 5. DNS Configuration
@@ -294,14 +294,14 @@ FACEBOOK_CLIENT_SECRET
 ### 1. Health Checks
 ```bash
 # Frontend
-curl https://app.webaura.co.zw/health
+curl https://webaura-backend-staging.ngaatendwew.workers.dev/health
 
 # Backend
-curl https://api.webaura.co.zw/api/v1/health
+curl https://webaura-backend-staging.ngaatendwew.workers.dev/health
 ```
 
 ### 2. Authentication Flow
-1. Visit `https://app.webaura.co.zw/register`
+1. Visit `https://growth.webaura.co.zw/register`
 2. Create account with tenant
 3. Verify login works
 4. Test tenant switching
