@@ -26,6 +26,6 @@ The generic OAuth callback in `src/backend/src/routes/integrations.ts` also uses
 
 ## Meta dashboard items
 
-The staging app has its app domain and policy URLs set to the new frontend hostname. The public deletion-request page in this branch becomes available at `https://growth.webaura.co.zw/data-deletion` only after this change is deployed. Then update Meta's Data Deletion URL to that exact URL and open it while signed out to confirm it is publicly readable.
+The staging app has its app domain and policy URLs set to the new frontend hostname. The current source does not yet provide a public data-deletion request page. Do not point Meta's Data Deletion URL to `/data-deletion` until a verified support contact and an implemented request-handling process are available; then publish and check the page while signed out.
 
 The callback remains on the backend host above; changing the frontend hostname does not move the backend webhook callback. The app is still subject to Meta's review and publishing requirements before live customer traffic is available.
