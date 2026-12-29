@@ -197,7 +197,7 @@ export function TenantPage() {
               </div>
               <div className="p-4 bg-gray-50 rounded-lg">
                 <p className="text-sm font-medium text-gray-500">URL</p>
-                <p className="text-lg font-semibold text-gray-900 mt-1">app.webaura.co.zw/{tenant.tenant.slug}</p>
+                <p className="text-lg font-semibold text-gray-900 mt-1">growth.webaura.co.zw</p>
               </div>
               <div className="p-4 bg-gray-50 rounded-lg">
                 <p className="text-sm font-medium text-gray-500">Business Type</p>
