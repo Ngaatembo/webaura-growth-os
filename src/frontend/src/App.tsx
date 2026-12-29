@@ -3,7 +3,6 @@ import { useAuth } from './hooks/useAuth';
 import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
-import { DataDeletionPage } from './pages/DataDeletionPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { TenantPage } from './pages/TenantPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
@@ -51,7 +50,6 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
 export function App() {
   return (
     <Routes>
-      <Route path="/data-deletion" element={<DataDeletionPage />} />
       <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
       <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
       <Route
