@@ -238,6 +238,15 @@ export function Layout() {
         {/* Page content */}
         <div className="p-6">
           <Outlet />
+          <footer className="mt-10 border-t border-gray-200 pt-5 text-xs text-gray-500">
+            <p>NAVYSKY INNOVATIONS (PRIVATE) LIMITED · Trading as WebAura Solutions · 12705 Timire Park, Ruwa, Zimbabwe</p>
+            <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+              <a className="hover:text-primary" href="/privacy-policy.html">Privacy Policy</a>
+              <a className="hover:text-primary" href="/terms.html">Terms of Service</a>
+              <a className="hover:text-primary" href="/contact.html">Contact</a>
+              <a className="hover:text-primary" href="https://webaura.co.zw/">WebAura website</a>
+            </p>
+          </footer>
         </div>
       </main>
     </div>
