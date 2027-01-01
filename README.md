@@ -4,7 +4,7 @@ A multi-tenant AI-powered marketing, sales and business growth management platfo
 
 ## Legal operator and product identity
 
-WebAura Growth OS is a product and service operated by **NAVYSKY INNOVATIONS (PRIVATE) LIMITED**, a company registered in Zimbabwe, trading under the **WebAura Solutions** brand. The company operates the WebAura website and Growth OS service. Registered office: 12705 Timire Park, Ruwa, Zimbabwe. Company contact: navyskyinnovations@gmail.com. Customer support: supportwebaura@gmail.com.
+**WebAura Solutions is a trading name of NAVYSKY INNOVATIONS (PRIVATE) LIMITED**, a company registered in Zimbabwe. WebAura operates as a business division and trading brand under the company’s legal ownership and corporate oversight. The company operates the WebAura website and Growth OS service. Registered office: 12705 Timire Park, Ruwa, Zimbabwe. Company contact: navyskyinnovations@gmail.com. Customer support: supportwebaura@gmail.com.
 
 Public legal pages are published with the frontend at `/privacy-policy.html`, `/terms.html`, and `/contact.html`.
 
