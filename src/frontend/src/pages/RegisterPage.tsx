@@ -66,6 +66,7 @@ export function RegisterPage() {
             <span className="text-2xl font-bold text-gray-900">WebAura</span>
           </Link>
           <p className="text-gray-500 mt-2">Growth OS</p>
+          <p className="text-xs text-gray-400 mt-2">A WebAura Solutions product, operated by NAVYSKY INNOVATIONS (PRIVATE) LIMITED.</p>
         </div>
 
         {/* Register form */}
@@ -251,6 +252,11 @@ export function RegisterPage() {
               </Link>
             </p>
           </div>
+        </div>
+        <div className="mt-6 text-center text-xs text-gray-500">
+          <p>By creating an account, you acknowledge our <a className="text-primary hover:underline" href="/terms.html">Terms</a> and <a className="text-primary hover:underline" href="/privacy-policy.html">Privacy Policy</a>.</p>
+          <p className="mt-2">NAVYSKY INNOVATIONS (PRIVATE) LIMITED · Trading as WebAura Solutions</p>
+          <p className="mt-1">12705 Timire Park, Ruwa, Zimbabwe · <a className="text-primary hover:underline" href="/contact.html">Contact</a></p>
         </div>
       </div>
     </div>
