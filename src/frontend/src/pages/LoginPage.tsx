@@ -37,6 +37,7 @@ export function LoginPage() {
             <span className="text-2xl font-bold text-gray-900">WebAura</span>
           </Link>
           <p className="text-gray-500 mt-2">Growth OS</p>
+          <p className="text-xs text-gray-400 mt-2">A WebAura Solutions product, operated by NAVYSKY INNOVATIONS (PRIVATE) LIMITED.</p>
         </div>
 
         {/* Login form */}
@@ -141,6 +142,11 @@ export function LoginPage() {
         {/* Demo notice */}
         <div className="mt-6 text-center text-sm text-gray-500">
           <p>Demo credentials: demo@webaura.co.zw / password123</p>
+        </div>
+        <div className="mt-6 text-center text-xs text-gray-500">
+          <p>NAVYSKY INNOVATIONS (PRIVATE) LIMITED · Trading as WebAura Solutions</p>
+          <p className="mt-1"><a className="text-primary hover:underline" href="/privacy-policy.html">Privacy</a> · <a className="text-primary hover:underline" href="/terms.html">Terms</a> · <a className="text-primary hover:underline" href="/contact.html">Contact</a></p>
+          <p className="mt-1">12705 Timire Park, Ruwa, Zimbabwe</p>
         </div>
       </div>
     </div>
