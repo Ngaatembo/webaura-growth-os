@@ -97,7 +97,8 @@ const TASK_MODEL_MAPPING: Record<string, string[]> = {
 
 // List available models
 agentRoutes.get('/models', async (c) => {
-  return c.json({ models: MODEL_REGISTRY });
+  const router = new ModelRouter(c.env);
+  return c.json({ models: router.getAvailableModels() });
 });
 
 // List agent definitions
@@ -218,8 +219,8 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
     });
 
     // Calculate cost
-    const modelInfo = MODEL_REGISTRY.find(m => m.id === selectedModel);
-    const cost = modelInfo
+    const modelInfo = MODEL_REGISTRY.find(m => m.id === result.modelId);
+    const cost = ['google', 'groq', 'openrouter'].includes(result.provider) ? 0 : modelInfo
       ? (result.usage.promptTokens / 1000) * modelInfo.inputCostPer1k +
         (result.usage.completionTokens / 1000) * modelInfo.outputCostPer1k
       : 0;
@@ -247,7 +248,8 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
         amount: result.usage.totalTokens,
         metadata: {
           agent_id: agentId,
-          model: selectedModel,
+          model: result.modelId,
+          provider: result.provider,
           cost,
         },
       });
@@ -257,6 +259,8 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
         id: run.id,
         output: result.output,
         usage: result.usage,
+        model: result.modelId,
+        provider: result.provider,
         cost,
         durationMs: result.durationMs,
       },
