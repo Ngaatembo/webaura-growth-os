@@ -79,8 +79,11 @@ export class ModelRouter {
     if (!ordered.length) throw new Error('No AI provider configured. Add GOOGLE_AI_API_KEY, GROQ_API_KEY or OPENROUTER_API_KEY (or a paid provider key).');
 
     const errors: string[] = [];
+    const attemptedProviders = new Set<string>();
     for (const modelKey of ordered) {
       const config = this.modelConfigs.get(modelKey)!;
+      if (attemptedProviders.has(config.provider)) continue;
+      attemptedProviders.add(config.provider);
       if (!this.isProviderAvailable(config.provider)) {
         errors.push(`${modelKey}: provider circuit is open`);
         continue;
