@@ -97,7 +97,8 @@ const TASK_MODEL_MAPPING: Record<string, string[]> = {
 
 // List available models
 agentRoutes.get('/models', async (c) => {
-  return c.json({ models: MODEL_REGISTRY });
+  const router = new ModelRouter(c.env);
+  return c.json({ models: router.getAvailableModels() });
 });
 
 // List agent definitions
@@ -189,7 +190,7 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
   // Determine model to use
   const taskType = agent.role.toLowerCase().replace(/\s+/g, '_');
   const preferredModels = TASK_MODEL_MAPPING[taskType] || ['gpt-4o-mini'];
-  const selectedModel = options?.modelId || preferredModels[0];
+  const selectedModel = options?.modelId || c.env.DEFAULT_AI_MODEL;
 
   // Create agent run record
   const { data: run, error: runError } = await supabase
@@ -218,11 +219,13 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
     });
 
     // Calculate cost
-    const modelInfo = MODEL_REGISTRY.find(m => m.id === selectedModel);
-    const cost = modelInfo
+    const modelInfo = MODEL_REGISTRY.find(m => m.id === result.modelId);
+    // Only the OpenRouter free-model router has a known $0 model-price path here.
+    // Other provider pricing depends on the account tier and is left unknown, not falsely recorded as $0.
+    const cost = result.provider === 'openrouter' && result.modelId === 'openrouter-free' ? 0 : modelInfo
       ? (result.usage.promptTokens / 1000) * modelInfo.inputCostPer1k +
         (result.usage.completionTokens / 1000) * modelInfo.outputCostPer1k
-      : 0;
+      : null;
 
     // Update run with result
     await supabase
@@ -247,7 +250,8 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
         amount: result.usage.totalTokens,
         metadata: {
           agent_id: agentId,
-          model: selectedModel,
+          model: result.modelId,
+          provider: result.provider,
           cost,
         },
       });
@@ -257,6 +261,8 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
         id: run.id,
         output: result.output,
         usage: result.usage,
+        model: result.modelId,
+        provider: result.provider,
         cost,
         durationMs: result.durationMs,
       },

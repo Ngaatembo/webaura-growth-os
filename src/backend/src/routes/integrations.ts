@@ -165,7 +165,7 @@ integrationRoutes.post('/accounts', zValidator('json', connectAccountSchema), as
   // Verify integration belongs to tenant
   const { data: integration } = await supabase
     .from('integrations')
-    .select('id')
+    .select('id, provider')
     .eq('id', accountData.integrationId)
     .eq('tenant_id', tenantId)
     .single();
@@ -185,7 +185,7 @@ integrationRoutes.post('/accounts', zValidator('json', connectAccountSchema), as
     .insert({
       tenant_id: tenantId,
       integration_id: accountData.integrationId,
-      provider: 'manual', // Will be set from integration
+      provider: integration.provider,
       account_id: accountData.accountId,
       account_name: accountData.accountName,
       account_email: accountData.accountEmail,
