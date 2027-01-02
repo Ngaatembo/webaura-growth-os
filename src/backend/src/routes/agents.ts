@@ -220,10 +220,12 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
 
     // Calculate cost
     const modelInfo = MODEL_REGISTRY.find(m => m.id === result.modelId);
-    const cost = ['google', 'groq', 'openrouter'].includes(result.provider) ? 0 : modelInfo
+    // Only the OpenRouter free-model router has a known $0 model-price path here.
+    // Other provider pricing depends on the account tier and is left unknown, not falsely recorded as $0.
+    const cost = result.provider === 'openrouter' && result.modelId === 'openrouter-free' ? 0 : modelInfo
       ? (result.usage.promptTokens / 1000) * modelInfo.inputCostPer1k +
         (result.usage.completionTokens / 1000) * modelInfo.outputCostPer1k
-      : 0;
+      : null;
 
     // Update run with result
     await supabase
