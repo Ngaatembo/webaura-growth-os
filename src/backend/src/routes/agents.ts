@@ -189,7 +189,7 @@ agentRoutes.post('/run', zValidator('json', runAgentSchema), async (c) => {
   // Determine model to use
   const taskType = agent.role.toLowerCase().replace(/\s+/g, '_');
   const preferredModels = TASK_MODEL_MAPPING[taskType] || ['gpt-4o-mini'];
-  const selectedModel = options?.modelId || c.env.DEFAULT_AI_MODEL || 'gemini-free';
+  const selectedModel = options?.modelId || c.env.DEFAULT_AI_MODEL;
 
   // Create agent run record
   const { data: run, error: runError } = await supabase
