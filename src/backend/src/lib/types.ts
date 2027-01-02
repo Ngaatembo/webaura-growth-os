@@ -17,6 +17,7 @@ export interface Env {
   GROQ_API_KEY?: string;
   GOOGLE_AI_MODEL?: string;
   GROQ_MODEL?: string;
+  ALLOW_METERED_GROQ?: string;
   OPENROUTER_FREE_MODEL?: string;
   DEFAULT_AI_MODEL?: string;
 
