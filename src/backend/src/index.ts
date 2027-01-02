@@ -14,7 +14,7 @@ const app = new Hono<AppEnv>();
 
 // CORS middleware
 app.use('*', cors({
-  origin: ['http://localhost:5173', 'https://app.webaura.co.zw'],
+  origin: ['http://localhost:5173', 'https://growth.webaura.co.zw'],
   allowHeaders: ['Content-Type', 'Authorization'],
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   credentials: true,

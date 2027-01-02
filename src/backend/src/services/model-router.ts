@@ -296,7 +296,7 @@ export class ModelRouter {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${config.apiKey}`,
-        'HTTP-Referer': this.env.APP_URL || 'https://app.webaura.co.zw',
+        'HTTP-Referer': this.env.APP_URL || 'https://growth.webaura.co.zw',
         'X-Title': 'WebAura Growth OS',
       },
       body: JSON.stringify({

@@ -205,16 +205,15 @@ export function RegisterPage() {
                   </div>
                 </div>
                 <div>
-                  <label htmlFor="tenantSlug" className="label">Workspace URL</label>
+                  <label htmlFor="tenantSlug" className="label">Workspace slug</label>
                   <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">app.webaura.co.zw/</span>
                     <input
                       id="tenantSlug"
                       name="tenantSlug"
                       type="text"
                       value={formData.tenantSlug}
                       onChange={handleChange}
-                      className="input pl-24"
+                      className="input"
                       placeholder="acme-inc"
                       disabled={loading}
                       pattern="[a-z0-9-]+"

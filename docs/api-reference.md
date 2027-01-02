@@ -1,8 +1,7 @@
 # WebAura Growth OS - API Reference
 
 ## Base URL
-- **Production**: `https://api.webaura.co.zw/api/v1`
-- **Staging**: `https://api-staging.webaura.co.zw/api/v1`
+- **Staging**: `https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1`
 - **Local**: `http://localhost:8787/api/v1`
 
 ## Authentication
@@ -481,38 +480,9 @@ X-RateLimit-Reset: 1703980800
 
 ## Webhooks
 
-### Integration Webhooks
+The current backend source does not expose a webhook receiver route. Do not configure a WhatsApp callback against this API until a public route is implemented and deployed. The source also does not yet provide a public data-deletion request page; see the staging status note before changing that Meta URL.
 
-Configure webhook URLs in integration settings. Events:
-
-**Facebook/Instagram:**
-- `page_feed` - New post
-- `page_messages` - New message
-- `leadgen` - New lead
-- `instagram_comments` - New comment
-
-**Meta Ads:**
-- `leadgen` - Lead from ads
-
-**Shopify:**
-- `orders/create`, `orders/updated`
-- `customers/create`
-- `products/create`
-
-**WhatsApp:**
-- `message_received`
-- `message_sent`
-- `template_status`
-
-### Webhook Payload
-```json
-{
-  "event": "page_feed",
-  "timestamp": "2024-12-22T10:30:00Z",
-  "data": { ... },
-  "tenant_id": "uuid"
-}
-```
+For WhatsApp, the required staging callback URL is `https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1/webhooks/whatsapp`. The source still needs Meta GET challenge verification, POST signature validation, tenant/account mapping, and idempotent event processing before that callback can be considered operational. See [Meta and WhatsApp staging status](meta-whatsapp-integration.md).
 
 ---
 
@@ -520,7 +490,7 @@ Configure webhook URLs in integration settings. Events:
 
 ### JavaScript/TypeScript
 ```typescript
-const API_URL = 'https://api.webaura.co.zw/api/v1';
+const API_URL = 'https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1';
 
 async function api(endpoint, options = {}) {
   const token = localStorage.getItem('auth_token');
@@ -548,14 +518,14 @@ const run = await api('/agents/run', {
 ### cURL
 ```bash
 # Login
-curl -X POST https://api.webaura.co.zw/api/v1/auth/login \
+curl -X POST https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"user@example.com","password":"password123"}'
 
 # Use token
 TOKEN="eyJ..."
 curl -H "Authorization: Bearer $TOKEN" \
-  https://api.webaura.co.zw/api/v1/prospects
+  https://webaura-backend-staging.ngaatendwew.workers.dev/api/v1/prospects
 ```
 
 ---
