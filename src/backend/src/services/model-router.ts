@@ -78,7 +78,7 @@ export class ModelRouter {
       ? [requested, ...freeFirst, ...meteredFallback, ...paidFallback]
       : [...freeFirst, ...meteredFallback, ...paidFallback];
     const ordered = [...new Set(candidates)].filter(id => this.modelConfigs.has(id));
-    if (!ordered.length) throw new Error('No AI provider configured. Add GOOGLE_AI_API_KEY, GROQ_API_KEY or OPENROUTER_API_KEY (or a paid provider key).');
+    if (!ordered.length) throw new Error('No AI provider configured. Add GOOGLE_AI_API_KEY or OPENROUTER_API_KEY for free-tier routing; Groq is metered and requires ALLOW_METERED_GROQ=true.');
 
     const errors: string[] = [];
     const attemptedProviders = new Set<string>();
