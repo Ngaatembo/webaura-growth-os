@@ -13,7 +13,7 @@ export interface Env {
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   GOOGLE_AI_API_KEY?: string;
-  OPENROUTER_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;\n  GROQ_API_KEY?: string;\n  GOOGLE_AI_MODEL?: string;\n  GROQ_MODEL?: string;\n  OPENROUTER_FREE_MODEL?: string;\n  DEFAULT_AI_MODEL?: string;
 
   // OAuth client configuration
   FACEBOOK_CLIENT_ID?: string;
