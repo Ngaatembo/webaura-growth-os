@@ -61,7 +61,7 @@ export class ModelRouter {
   getAvailableModels() {
     return Array.from(this.modelConfigs.entries()).map(([key, value]) => ({
       id: key, provider: value.provider, model: value.id,
-      freeTierCandidate: ['google', 'groq', 'openrouter'].includes(value.provider),
+      freeTierCandidate: ['google', 'openrouter'].includes(value.provider),
     }));
   }
 
@@ -70,11 +70,13 @@ export class ModelRouter {
     if (requested && !this.modelConfigs.has(requested)) {
       throw new Error(`Requested model "${requested}" is not configured. Configure its provider key/model or choose an available model.`);
     }
-    const freeFirst = ['gemini-free', 'groq-free', 'openrouter-free'];
+    const freeFirst = ['gemini-free', 'openrouter-free'];
+    // Groq's current model catalogue is metered; only use it when the operator opts in.
+    const meteredFallback = this.env.ALLOW_METERED_GROQ === 'true' ? ['groq-free'] : [];
     const paidFallback = ['gpt-4o-mini', 'claude-3-haiku', 'gpt-4o', 'claude-3-5-sonnet'];
     const candidates = requested
-      ? [requested, ...freeFirst, ...paidFallback]
-      : [...freeFirst, ...paidFallback];
+      ? [requested, ...freeFirst, ...meteredFallback, ...paidFallback]
+      : [...freeFirst, ...meteredFallback, ...paidFallback];
     const ordered = [...new Set(candidates)].filter(id => this.modelConfigs.has(id));
     if (!ordered.length) throw new Error('No AI provider configured. Add GOOGLE_AI_API_KEY, GROQ_API_KEY or OPENROUTER_API_KEY (or a paid provider key).');
 
