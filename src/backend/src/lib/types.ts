@@ -9,13 +9,18 @@ export interface Env {
   APP_URL?: string;
   WEBAURA_DB?: D1Database;
 
-  // Model provider keys
+  // Model provider keys and configurable model identifiers.
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   GOOGLE_AI_API_KEY?: string;
-  OPENROUTER_API_KEY?: string;\n  GROQ_API_KEY?: string;\n  GOOGLE_AI_MODEL?: string;\n  GROQ_MODEL?: string;\n  OPENROUTER_FREE_MODEL?: string;\n  DEFAULT_AI_MODEL?: string;
+  OPENROUTER_API_KEY?: string;
+  GROQ_API_KEY?: string;
+  GOOGLE_AI_MODEL?: string;
+  GROQ_MODEL?: string;
+  OPENROUTER_FREE_MODEL?: string;
+  DEFAULT_AI_MODEL?: string;
 
-  // OAuth client configuration
+  // OAuth client configuration.
   FACEBOOK_CLIENT_ID?: string;
   FACEBOOK_REDIRECT_URI?: string;
   INSTAGRAM_CLIENT_ID?: string;
