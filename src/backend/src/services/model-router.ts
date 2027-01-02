@@ -31,7 +31,7 @@ export class ModelRouter {
   private initializeModelConfigs() {
     const add = (key: string, config: ModelConfig) => this.modelConfigs.set(key, config);
     if (this.env.GOOGLE_AI_API_KEY) {
-      const model = this.env.GOOGLE_AI_MODEL || 'gemini-2.5-flash';
+      const model = this.env.GOOGLE_AI_MODEL || 'gemini-3.8-flash';
       add('gemini-free', { id: model, provider: 'google',
         endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         apiKey: this.env.GOOGLE_AI_API_KEY });
@@ -40,12 +40,12 @@ export class ModelRouter {
         apiKey: this.env.GOOGLE_AI_API_KEY });
     }
     if (this.env.GROQ_API_KEY) {
-      const model = this.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+      const model = this.env.GROQ_MODEL || 'openai/gpt-oss-20b';
       add('groq-free', { id: model, provider: 'groq', endpoint: 'https://api.groq.com/openai/v1/chat/completions', apiKey: this.env.GROQ_API_KEY });
       add(model, { id: model, provider: 'groq', endpoint: 'https://api.groq.com/openai/v1/chat/completions', apiKey: this.env.GROQ_API_KEY });
     }
     if (this.env.OPENROUTER_API_KEY) {
-      const model = this.env.OPENROUTER_FREE_MODEL || 'meta-llama/llama-3.3-70b-instruct:free';
+      const model = this.env.OPENROUTER_FREE_MODEL || 'openrouter/free';
       add('openrouter-free', { id: model, provider: 'openrouter', endpoint: 'https://openrouter.ai/api/v1/chat/completions', apiKey: this.env.OPENROUTER_API_KEY });
       add(model, { id: model, provider: 'openrouter', endpoint: 'https://openrouter.ai/api/v1/chat/completions', apiKey: this.env.OPENROUTER_API_KEY });
     }
